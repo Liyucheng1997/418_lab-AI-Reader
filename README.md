@@ -1,6 +1,6 @@
 # AI Reader
 
-以**对照阅读**为核心的桌面电子书阅读器：正文旁边可以并排打开原版 PDF，或者这一页的 AI 译文。界面在 apple-minimal 设计语言上参考了 Apple Books——暖纸色的底、衬线标题、像真书一样的封面和顶部的“继续阅读”，AI 相关的地方用主题蓝做一点光感。主要功能：
+以**对照阅读**为核心的桌面电子书阅读器：正文旁边可以并排打开原版 PDF，或者这一页的 AI 译文。界面在 apple-minimal 设计语言上参考了 Apple Books——干净的近白底色（设置里可换成经典灰、雾蓝）、衬线标题、像真书一样的封面和顶部的“继续阅读”，AI 相关的地方用主题蓝做一点光感。主要功能：
 
 - **多级文件夹分类（类似 Zotero）**：文件夹可以无限嵌套；一本书可以同时放在多个文件夹里；拖拽图书到文件夹即可归类，拖拽文件夹可以排序或嵌套；可选“在文件夹中显示子文件夹的书”。导入整个文件夹时会按原目录结构自动建好文件夹。
 - **AI 辅助阅读**：填入自己的 API Key 后，选中文字即可“AI 解释 / 翻译”，也可以一键总结本章、讲解本页、列关键概念、出思考题，或自由提问。AI 会自动附带当前章节或当前页的原文作为上下文。回答可以保存到笔记。
@@ -158,7 +158,7 @@ npm run release -- patch   # 1.1.0 → 1.1.1，自动提交、打 tag、推送�
 electron/      主进程：书库存储、导入、自定义协议、AI 调用、自动更新、F5-TTS 朗读服务、PDF 转 EPUB（convert.cjs，调用本机转换引擎）
 src/library/   书库界面：侧栏文件夹树、网格 / 列表、右键菜单、拖拽
 src/reader/    阅读器：翻页、标注、目录、搜索、排版、朗读、AI 面板、对照栏（原文 ComparePane.jsx、翻译 TranslatePane.jsx）
-src/styles/    tokens.css 设计变量；design.css 阅读器的设计层（暖纸色、衬线标题、书籍质感的封面、AI 光感）
+src/styles/    tokens.css 设计变量；design.css 阅读器的设计层（底色、衬线标题、书籍质感的封面、AI 光感）
 src/mindmap/   思维导图：全书分段抽取与整合（generate.js）、导图与人物关系图布局（layout.js）、界面（MindMap.jsx）
 src/lib/       foliate-js 加载、TXT 分章、弹层组件
 public/foliate-js/  渲染引擎 foliate-js（MIT），含少量兼容性修改（标注 “AI Reader”）

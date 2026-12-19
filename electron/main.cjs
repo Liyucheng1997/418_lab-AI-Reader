@@ -159,9 +159,12 @@ function descendantIds(id) {
 }
 
 // ---------- 窗口 ----------
+// 浅色模式的底色（设置 → 通用 → 底色），要和 design.css 里各个 data-tone 的 --bg 一致
+const TONES = { light: '#fbfbfd', gray: '#f5f5f7', mist: '#f2f5fa' }
+const lightBg = () => TONES[store?.data.settings.tone] || TONES.light
 const overlayColors = dark => dark
   ? { color: '#0b0b0c', symbolColor: '#f5f5f7', height: 52 }
-  : { color: '#f5f4f0', symbolColor: '#1d1d1f', height: 52 }
+  : { color: lightBg(), symbolColor: '#1d1d1f', height: 52 }
 
 function isDark() {
   const t = store.data.settings.theme
@@ -173,7 +176,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1320, height: 860, minWidth: 960, minHeight: 620,
     title: 'AI Reader',
-    backgroundColor: dark ? '#0b0b0c' : '#f5f4f0',
+    backgroundColor: dark ? '#0b0b0c' : lightBg(),
     titleBarStyle: 'hidden',
     titleBarOverlay: overlayColors(dark),
     show: false,
@@ -405,10 +408,10 @@ function setupIpc() {
     store.save()
     if ('bossKey' in patch) registerBossKey()
     if (patch.tts && 'f5Python' in patch.tts) f5.stop()
-    if ('theme' in patch && win) {
+    if (('theme' in patch || 'tone' in patch) && win) {
       const dark = isDark()
       win.setTitleBarOverlay(overlayColors(dark))
-      win.setBackgroundColor(dark ? '#0b0b0c' : '#f5f4f0')
+      win.setBackgroundColor(dark ? '#0b0b0c' : lightBg())
     }
     return store.data.settings
   })

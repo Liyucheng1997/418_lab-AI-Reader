@@ -129,6 +129,19 @@ function General() {
           </div>
         </div>
         <div className="set-row">
+          <span className="k">底色</span>
+          <div className="v">
+            <div className="seg">
+              {[['light', '明亮'], ['gray', '经典灰'], ['mist', '雾蓝']].map(([v, l]) => (
+                <button key={v} className={s.tone === v ? 'active' : ''} onClick={() => lib.updateSettings({ tone: v })}>
+                  <i className="tone-dot" data-tone={v} />{l}
+                </button>
+              ))}
+            </div>
+            <span className="hint">浅色模式下界面的底色</span>
+          </div>
+        </div>
+        <div className="set-row">
           <span className="k">文件夹视图</span>
           <div className="v">
             <label className="form-check">
