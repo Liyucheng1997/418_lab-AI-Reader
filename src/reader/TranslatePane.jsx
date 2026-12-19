@@ -215,7 +215,7 @@ export default function TranslatePane({
   return (
     <div className="cmp-pane" ref={paneRef} style={{ flexBasis: `${width * 100}%` }}>
       {divider}
-      <div className="cmp-card tr-card" style={{ '--page-bg': theme.bg, '--page-fg': theme.fg }}>
+      <div className={`cmp-card tr-card ${busy ? 'busy' : ''}`} style={{ '--page-bg': theme.bg, '--page-fg': theme.fg }}>
         <div className="cmp-head">
           <PaneTabs modes={modes} mode="translate" setMode={setMode} />
           <span className="fmt-tag" title="译成什么语言，可以在“设置 → AI 助手”里改">{lang}</span>

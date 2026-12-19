@@ -91,6 +91,20 @@ export default function Reader({ book: record, start, onClose }) {
   const here = () => positionOf(locRef.current, isPdf, pageMapRef.current)
   const conv = lib.convOf(record.id) // 这本 PDF 正在转 EPUB
 
+  // 专心读的时候，工具栏和进度条自己淡下去；动一下鼠标就回来（书页在 iframe 里，要另外监听）
+  const [idle, setIdle] = useState(false)
+  const idleTimer = useRef()
+  const wake = useCallback(() => {
+    setIdle(false)
+    clearTimeout(idleTimer.current)
+    idleTimer.current = setTimeout(() => setIdle(true), 4000)
+  }, [])
+  useEffect(() => {
+    wake()
+    window.addEventListener('mousemove', wake)
+    return () => { window.removeEventListener('mousemove', wake); clearTimeout(idleTimer.current) }
+  }, [wake])
+
   const ocrRef = useRef({ pages: {} })
   const [ocr, setOcr] = useState(null) // { total, done, queued, running }
   const ocrBusy = !!ocr && (ocr.queued > 0 || ocr.running != null)
@@ -290,6 +304,7 @@ export default function Reader({ book: record, start, onClose }) {
     doc.addEventListener('click', ev => onDocClick(ev, doc))
     doc.addEventListener('dblclick', ev => onDocDblClick(ev, doc))
     doc.addEventListener('mouseover', onHoverBlock)
+    doc.addEventListener('mousemove', wake)
     doc.addEventListener('contextmenu', ev => { if (!doc.getSelection()?.isCollapsed) ev.preventDefault() })
     if (viewRef.current?.isFixedLayout) {
       tintPdfPage(doc)
@@ -794,7 +809,7 @@ export default function Reader({ book: record, start, onClose }) {
   }
 
   return (
-    <div className={`reader ${full ? 'is-full' : ''}`} style={{ '--page-bg': theme.bg, '--page-fg': theme.fg }}>
+    <div className={`reader ${full ? 'is-full' : ''} ${idle && !left && !right && !typeOpen && !popup ? 'idle' : ''}`} style={{ '--page-bg': theme.bg, '--page-fg': theme.fg }}>
       <header className="r-top drag">
         <button className="icon-btn" title="返回书库 (Esc)" onClick={onClose}><ArrowLeft size={18} /></button>
         <div className="r-tools">

@@ -160,8 +160,8 @@ function descendantIds(id) {
 
 // ---------- 窗口 ----------
 const overlayColors = dark => dark
-  ? { color: '#000000', symbolColor: '#f5f5f7', height: 52 }
-  : { color: '#f5f5f7', symbolColor: '#1d1d1f', height: 52 }
+  ? { color: '#0b0b0c', symbolColor: '#f5f5f7', height: 52 }
+  : { color: '#f5f4f0', symbolColor: '#1d1d1f', height: 52 }
 
 function isDark() {
   const t = store.data.settings.theme
@@ -173,7 +173,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1320, height: 860, minWidth: 960, minHeight: 620,
     title: 'AI Reader',
-    backgroundColor: dark ? '#000000' : '#f5f5f7',
+    backgroundColor: dark ? '#0b0b0c' : '#f5f4f0',
     titleBarStyle: 'hidden',
     titleBarOverlay: overlayColors(dark),
     show: false,
@@ -408,7 +408,7 @@ function setupIpc() {
     if ('theme' in patch && win) {
       const dark = isDark()
       win.setTitleBarOverlay(overlayColors(dark))
-      win.setBackgroundColor(dark ? '#000000' : '#f5f5f7')
+      win.setBackgroundColor(dark ? '#0b0b0c' : '#f5f4f0')
     }
     return store.data.settings
   })

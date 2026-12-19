@@ -34,9 +34,9 @@ export default function Sidebar({ view, setView }) {
   return (
     <aside className="sidebar">
       <div className="sb-brand drag">
-        <div className="logo-mark"><BookOpen size={16} strokeWidth={2.2} /></div>
+        <div className="logo-mark"><BookOpen size={16} strokeWidth={2.2} /><i className="spark" /></div>
         <div>
-          <div className="name">AI Reader</div>
+          <div className="name"><b>AI</b> Reader</div>
           <div className="sub">阅读 · 整理 · 思考</div>
         </div>
       </div>

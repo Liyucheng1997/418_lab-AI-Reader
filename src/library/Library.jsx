@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Search, LayoutGrid, List, Plus, ChevronDown, FolderInput, Download, Folder, ChevronRight,
-  BookOpen, Star, Check, X, FolderPlus, Trash2, Library as LibIcon, Cloud, HardDrive, FolderSync, FileOutput,
+  BookOpen, Star, Check, X, FolderPlus, Trash2, Library as LibIcon, Cloud, HardDrive, FolderSync, FileOutput, Columns2, Network,
 } from 'lucide-react'
 import { useLib } from '../App.jsx'
 import { openMenu, Modal } from '../lib/ui.jsx'
@@ -88,6 +88,10 @@ export default function Library() {
   else if (view.type === 'status') title = STATUS_TITLE[view.value]
   else if (view.type === 'storage') title = view.value === 'cloud' ? '仅在云端' : '本地'
   const subfolders = view.type === 'folder' ? childrenOf(folders, view.value) : []
+  // “全部图书”顶上的继续阅读：最近在读、还没读完的几本
+  const reading = useMemo(() => view.type === 'all' && !query
+    ? books.filter(b => b.lastReadAt > 0 && b.status !== 'finished').sort((a, b) => b.lastReadAt - a.lastReadAt).slice(0, 5)
+    : [], [books, view, query])
   const currentFolder = view.type === 'folder' ? view.value : null
 
   const importMenu = e => {
@@ -177,6 +181,10 @@ export default function Library() {
               {subfolders.map(f => <FolderChip key={f.id} folder={f} setView={setView} />)}
             </div>
           )}
+          {reading.length > 0 && <ReadingNow books={reading} />}
+          {reading.length > 0 && list.length > 0 && (
+            <div className="shelf-head"><span className="h">书架</span><span className="n">{list.length} 本</span></div>
+          )}
           {list.length === 0 ? (
             <Empty view={view} query={query} currentFolder={currentFolder} />
           ) : settings.view === 'grid' ? (
@@ -242,17 +250,57 @@ function FolderChip({ folder, setView }) {
   )
 }
 
+// 没有封面的书：按书名生成一张“布面精装”的封面，颜色由书名决定（每本书固定）
+const CLOTH = ['#2f4a3c', '#22405f', '#6a2f33', '#7a5a2b', '#3d4058', '#4d3c31', '#2c5560', '#584866']
+const clothOf = s => { let h = 0; for (const ch of s || '') h = (h * 31 + ch.codePointAt(0)) >>> 0; return CLOTH[h % CLOTH.length] }
+
 export function Cover({ book, mini }) {
-  const fmt = formatLabel(book)
   if (book.cover) return <img src={coverURL(book.coverId || book.id, book.cover)} alt="" draggable={false} loading="lazy" />
-  if (mini) return <span>{fmt}</span>
+  if (mini) return <span>{formatLabel(book)}</span>
   return (
-    <div className="cover-ph">
+    <div className="cover-ph" style={{ '--cloth': clothOf(book.title) }}>
       <div className="ph-title">{book.title}</div>
-      {book.author && <div className="ph-author">{book.author}</div>}
       <div className="ph-rule" />
-      <div className="ph-fmt">{fmt}</div>
+      {book.author && <div className="ph-author">{book.author}</div>}
     </div>
+  )
+}
+
+// 继续阅读：最近在读的那本放大显示，旁边是另外几本在读的书
+function ReadingNow({ books }) {
+  const lib = useLib()
+  const [cur, ...rest] = books
+  return (
+    <section className="now">
+      <div className="now-cover" onClick={() => lib.openBook(cur.id)}><div className="cover"><Cover book={cur} /></div></div>
+      <div className="now-info">
+        <div className="now-eyebrow"><span className="pulse" />继续阅读<span className="mono">READING NOW</span></div>
+        <div className="now-title" title={cur.title} onClick={() => lib.openBook(cur.id)}>{cur.title}</div>
+        <div className="now-author">{cur.author || '佚名'} · {formatLabel(cur)}</div>
+        <div className="now-progress">
+          <div className="track"><i style={{ width: pct(cur.progress) }} /></div>
+          <span className="tabular">{pct(cur.progress)}</span>
+          <span className="muted">上次阅读 {formatDate(cur.lastReadAt)}</span>
+        </div>
+        <div className="now-actions">
+          <button className="btn btn-primary glow" onClick={() => lib.openBook(cur.id)}><BookOpen size={15} />继续阅读</button>
+          <button className="btn" title="并排打开原文或 AI 译文" onClick={() => lib.openBook(cur.id, { compare: true })}><Columns2 size={15} />对照阅读</button>
+          <button className="btn" onClick={() => lib.openMindMap(cur.id)}><Network size={15} />思维导图</button>
+        </div>
+      </div>
+      {rest.length > 0 && (
+        <div className="now-rest">
+          <div className="now-rest-h">最近在读</div>
+          <div className="now-row">
+            {rest.map(b => (
+              <div key={b.id} className="now-mini" title={`${b.title} · ${pct(b.progress)}`} onClick={() => lib.openBook(b.id)}>
+                <div className="cover"><Cover book={b} />{b.progress > 0 && <div className="bar"><i style={{ width: pct(b.progress) }} /></div>}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -271,17 +319,18 @@ function BookCard({ book, selected, index, ...handlers }) {
       style={{ animationDelay: Math.min(index, 24) * 18 + 'ms' }} {...handlers}>
       <div className="cover">
         <Cover book={book} />
-        {book.cover > 0 && <span className="badge">{formatLabel(book)}</span>}
         {conv && <span className="conv-tag" title={conv.message}><span className="spinner" />{conv.status === 'running' ? `转换中 ${Math.round(conv.percent)}%` : CONV_SHORT[conv.status] || '转换'}</span>}
         {book.favorite && <span className="fav"><Star size={12} fill="currentColor" /></span>}
-        {book.linked && <Where book={book} />}
         {selected && <span className="check"><Check size={14} strokeWidth={3} /></span>}
         {book.progress > 0 && book.status !== 'finished' && <div className="bar"><i style={{ width: pct(book.progress) }} /></div>}
       </div>
       <div className="book-meta">
         <div className="book-title" title={book.title}>{book.title}</div>
-        <div className="book-sub">
-          <span className="author">{book.author || '佚名'}</span>
+        <div className="book-sub"><span className="author">{book.author || '佚名'}</span></div>
+        <div className="book-foot">
+          <span className="fmt">{formatLabel(book)}</span>
+          {book.cloud && <span title="仅在 OneDrive 云端，打开时自动下载" style={{ display: 'flex' }}><Cloud size={12} strokeWidth={2.2} className="cloud" /></span>}
+          <span className="grow" />
           {book.status === 'finished'
             ? <span className="status-dot done">已读完</span>
             : book.progress > 0 ? <span className="pct">{pct(book.progress)}</span> : null}
