@@ -108,9 +108,12 @@ const renderPage = async (page, getImageBlob) => {
     return { src, onZoom }
 }
 
+// AI Reader：有的 PDF 目录里“第一部分”这类分组条目没有跳转位置（dest 为空），
+// 用它下面第一个有位置的子条目代替，免得打开时解析目录出错
+const firstDest = item => item.dest ?? item.items.map(firstDest).find(d => d != null) ?? null
 const makeTOCItem = item => ({
     label: item.title,
-    href: JSON.stringify(item.dest),
+    href: JSON.stringify(firstDest(item)),
     subitems: item.items.length ? item.items.map(makeTOCItem) : null,
 })
 
@@ -161,20 +164,22 @@ export const makePDF = async file => {
         size: 1000,
     }))
     book.isExternal = uri => /^\w+:/i.test(uri)
+    // AI Reader：目录指向不存在的位置（dest 为空、命名位置找不到、页对象坏了）时返回 null，不要让整本书打不开
+    const pageIndexOf = async href => {
+        try {
+            const parsed = JSON.parse(href)
+            const dest = typeof parsed === 'string'
+                ? await pdf.getDestination(parsed) : parsed
+            if (!Array.isArray(dest)) return null
+            if (Number.isInteger(dest[0])) return dest[0]
+            return await pdf.getPageIndex(dest[0])
+        } catch { return null }
+    }
     book.resolveHref = async href => {
-        const parsed = JSON.parse(href)
-        const dest = typeof parsed === 'string'
-            ? await pdf.getDestination(parsed) : parsed
-        const index = await pdf.getPageIndex(dest[0])
-        return { index }
+        const index = await pageIndexOf(href)
+        return index == null ? null : { index }
     }
-    book.splitTOCHref = async href => {
-        const parsed = JSON.parse(href)
-        const dest = typeof parsed === 'string'
-            ? await pdf.getDestination(parsed) : parsed
-        const index = await pdf.getPageIndex(dest[0])
-        return [index, null]
-    }
+    book.splitTOCHref = async href => [await pageIndexOf(href), null]
     book.getTOCFragment = doc => doc.documentElement
     book.getCover = async () => renderPage(await pdf.getPage(1), true)
     book.destroy = () => pdf.destroy()
