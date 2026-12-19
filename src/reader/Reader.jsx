@@ -21,6 +21,7 @@ import AIPanel from './AIPanel.jsx'
 import TypeSettings from './TypeSettings.jsx'
 import SelectionPopup from './SelectionPopup.jsx'
 import MindMap from '../mindmap/MindMap.jsx'
+import { createEdgeWheel } from './edgeWheel.js'
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
 
@@ -438,9 +439,16 @@ export default function Reader({ book: record, start, onClose }) {
   }
 
   const wheelAt = useRef(0)
+  const edgeWheel = useRef(createEdgeWheel()).current
   const onWheel = e => {
     const view = viewRef.current
-    if (!view || (rsRef.current.flow === 'scrolled' && !view.isFixedLayout)) return
+    if (!view) return
+    if (rsRef.current.flow === 'scrolled' && !view.isFixedLayout) {
+      // 页内滚动交给浏览器；滚到章末/章首还继续推，就接着翻到下一章/上一章
+      const dir = edgeWheel(view.renderer, e.deltaY)
+      if (dir) { setPopup(null); dir > 0 ? view.next() : view.prev() }
+      return
+    }
     if (view.isFixedLayout && rsRef.current.pdfZoom === 'fit-width') return
     e.preventDefault?.()
     const now = Date.now()

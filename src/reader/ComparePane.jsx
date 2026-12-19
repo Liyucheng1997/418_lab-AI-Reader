@@ -6,6 +6,7 @@ import { FORMAT_LABEL } from '../library/model.js'
 import { PaneTabs, usePaneResize } from './paneShared.jsx'
 import { bookCSS, resolveTheme } from './theme.js'
 import { pageMapOf, positionOf, goToPosition } from './pagemap.js'
+import { createEdgeWheel } from './edgeWheel.js'
 
 const keyOf = pos => !pos ? '' : pos.page ? 'p' + pos.page : 'f' + (pos.fraction || 0).toFixed(4)
 
@@ -27,6 +28,7 @@ export default function ComparePane({ record, position, mainExact, onLocate, onS
   posRef.current = position
   const synced = useRef('')
   const wheelAt = useRef(0)
+  const edgeWheel = useRef(createEdgeWheel()).current
   const zoomRef = useRef(zoom)
   zoomRef.current = zoom
 
@@ -102,7 +104,12 @@ export default function ComparePane({ record, position, mainExact, onLocate, onS
   const onWheel = e => {
     const view = viewRef.current
     if (!view) return
-    if (view.isFixedLayout ? zoomRef.current === 'fit-width' : rs.flow === 'scrolled') return // 页内滚动
+    if (view.isFixedLayout ? zoomRef.current === 'fit-width' : rs.flow === 'scrolled') { // 页内滚动
+      // 滚到章末/章首还继续推，就接着翻到下一章/上一章
+      const dir = view.isFixedLayout ? 0 : edgeWheel(view.renderer, e.deltaY)
+      if (dir) dir > 0 ? view.next() : view.prev()
+      return
+    }
     e.preventDefault?.()
     const now = Date.now()
     if (now - wheelAt.current < 280 || Math.abs(e.deltaY) < 4) return
