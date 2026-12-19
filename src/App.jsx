@@ -52,9 +52,6 @@ export default function App() {
     return () => mq.removeEventListener('change', apply)
   }, [theme])
 
-  const tone = lib?.settings.tone
-  useEffect(() => { if (tone) document.documentElement.dataset.tone = tone }, [tone])
-
   // ---------- 后台解析书名/作者/封面 ----------
   const runQueue = useCallback(async () => {
     if (busy.current) return

@@ -4,7 +4,6 @@ const path = require('path')
 
 const DEFAULT_SETTINGS = {
   theme: 'light', // light | dark | system
-  tone: 'light', // 浅色模式的底色：light（明亮，近白）| gray（经典灰）| mist（雾蓝）
   view: 'grid', // grid | list
   sort: 'lastRead', // lastRead | added | title | author | progress
   showSubfolderItems: true,

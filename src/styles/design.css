@@ -1,27 +1,23 @@
 /* 阅读器的设计层：在苹果式简约（tokens.css）之上加“书卷气”和一点 AI 的光感。
- * 参考 Apple Books：干净的近白底色（可在设置里换成经典灰、雾蓝）、衬线标题、像真书一样的封面（书脊、落在桌面上的投影）、顶部的“继续阅读”。
+ * 参考 Apple Books：雾蓝的底色、衬线标题、像真书一样的封面（书脊、落在桌面上的投影）、顶部的“继续阅读”。
  * AI 的部分只用主题蓝做光：页面顶上一抹蓝光、呼吸的小圆点、按钮上扫过的高光、淡淡的点阵——不引入第二种颜色。
  * 最后引入，覆盖 app.css / reader.css 里的同名规则。 */
 :root {
   --serif: 'New York', 'Iowan Old Style', Georgia, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', STZhongsong, SimSun, serif;
-  /* 底色：明亮（默认）。干净的近白，卡片是纯白，侧栏略深一点——和 Apple Books 一样靠封面出颜色 */
-  --bg: #fbfbfd;
-  --panel-2: #f5f5f7;
-  --fill: #ebebf0;
-  --fill-hover: #e1e1e6;
-  --canvas: #f3f3f6;
-  --sidebar-bg: #f3f3f6;
+  /* 底色：雾蓝。带一点冷调的蓝灰，和主题蓝是一家，卡片是纯白，侧栏略深一点 */
+  --bg: #f2f5fa;
+  --panel-2: #eef2f8;
+  --fill: #e3e9f2;
+  --fill-hover: #d7dfeb;
+  --canvas: #ebeff6;
+  --sidebar-bg: #e8edf5;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.05);
   --shadow-lift: 0 2px 4px rgba(0, 0, 0, 0.04), 0 12px 32px rgba(0, 0, 0, 0.09);
   --book-shadow: 0 1px 1px rgba(0, 0, 0, 0.1), 0 2px 5px rgba(0, 0, 0, 0.08), 0 12px 22px -8px rgba(0, 0, 0, 0.32);
   --book-shadow-lift: 0 1px 1px rgba(0, 0, 0, 0.1), 0 6px 12px rgba(0, 0, 0, 0.1), 0 22px 34px -10px rgba(0, 0, 0, 0.4);
   --ai-glow: rgba(0, 113, 227, 0.32);
-  --aura: rgba(0, 113, 227, 0.075); /* 页面顶上一抹很淡的蓝光 */
+  --aura: rgba(0, 113, 227, 0.1); /* 页面顶上一抹很淡的蓝光 */
 }
-/* 经典灰：原来的苹果灰底 */
-:root[data-tone='gray'] { --bg: #f5f5f7; --panel-2: #f5f5f7; --fill: #e8e8ed; --fill-hover: #dedee3; --canvas: #f0f0f3; --sidebar-bg: #fbfbfd; --aura: rgba(0, 113, 227, 0.06); }
-/* 雾蓝：带一点冷调的蓝灰，科技感更重 */
-:root[data-tone='mist'] { --bg: #f2f5fa; --panel-2: #eef2f8; --fill: #e3e9f2; --fill-hover: #d7dfeb; --canvas: #ebeff6; --sidebar-bg: #e8edf5; --aura: rgba(0, 113, 227, 0.1); }
 :root[data-theme='dark'] {
   --bg: #0b0b0c;
   --panel-2: #2a2a2c;
@@ -36,10 +32,6 @@
   --ai-glow: rgba(10, 132, 255, 0.45);
   --aura: rgba(10, 132, 255, 0.1);
 }
-.tone-dot { width: 10px; height: 10px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
-.tone-dot[data-tone='light'] { background: #fbfbfd; }
-.tone-dot[data-tone='gray'] { background: #e8e8ed; }
-.tone-dot[data-tone='mist'] { background: #cfdcf0; }
 /* 书库顶上的蓝光：从标题那边漫开，到右上角的窗口按钮之前就淡没了 */
 .main { isolation: isolate; }
 .main::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 420px; pointer-events: none; z-index: -1;

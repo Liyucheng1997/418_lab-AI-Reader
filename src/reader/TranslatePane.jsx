@@ -133,9 +133,11 @@ export default function TranslatePane({
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
   const timer = useRef()
+  const opened = useRef(Date.now())
   useEffect(() => {
     clearTimeout(timer.current)
-    timer.current = setTimeout(() => refresh(), 320) // 连续翻页时只译停下来的那一页
+    // 连续翻页时只译停下来的那一页；对照栏刚打开时正文还在重新排版，多等一会儿再取这一屏的段落
+    timer.current = setTimeout(() => refresh(), Date.now() - opened.current < 900 ? 750 : 320)
     return () => clearTimeout(timer.current)
   }, [locKey, loaded, auto, lang, ai.translateModel])
 
