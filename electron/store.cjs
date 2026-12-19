@@ -25,12 +25,14 @@ const DEFAULT_SETTINGS = {
     pdfZoom: 'fit-page',
   },
   tts: {
-    engine: 'f5', // f5（F5-TTS 本地大模型，同静听）| system（系统语音）
+    engine: 'f5', // f5（F5-TTS 本地大模型，同静听）| edge（云端免费语音：微软在线神经语音，同 AI Bot）| system（系统语音）
     rate: 1,
     f5Python: '', // 留空自动使用静听的 Python 环境
     f5Voice: null, // { name, refAudio, refText }，留空用第一个可用音色
     customVoices: [], // 在本应用里克隆的音色
     systemVoice: '',
+    edgeVoice: 'zh-CN-XiaoxiaoNeural', // 云端语音：中文书用的声音
+    edgeVoiceEn: 'en-US-AvaMultilingualNeural', // 云端语音：英文书用的声音
   },
   ai: {
     provider: 'anthropic',

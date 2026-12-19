@@ -66,6 +66,8 @@ contextBridge.exposeInMainWorld('api', {
 
   ttsSynth: text => invoke('tts:synth', text),
   ttsCancel: () => invoke('tts:cancel'),
+  ttsEdgeSynth: (text, voice) => invoke('tts:edge-synth', text, voice),
+  ttsEdgeVoices: () => invoke('tts:edge-voices'),
   ttsVoices: cfg => invoke('tts:voices', cfg),
   ttsStatus: cfg => invoke('tts:status', cfg),
   ttsPickFile: kind => invoke('tts:pick-file', kind),

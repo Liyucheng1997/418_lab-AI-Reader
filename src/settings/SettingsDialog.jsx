@@ -418,6 +418,12 @@ function AI() {
 }
 
 const SAMPLE = '他推开窗，晚风带着桂花的香气涌了进来。远处的灯火一盏一盏亮起，像是谁在夜色里撒了一把星星。'
+const SAMPLE_EN = 'He opened the window, and the evening breeze drifted in, carrying the scent of osmanthus.'
+const ENGINE_HINT = {
+  f5: 'F5-TTS 是“静听”听书软件用的开源语音大模型，在本机显卡上运行，语气自然，还能克隆任意人声。',
+  edge: '云端免费语音：微软 Edge“大声朗读”同款的在线神经语音（和 AI Bot 的语音回复同一个），接近真人，不用装任何环境、不占显卡。要联网，朗读的文字会发到微软服务器合成。',
+  system: '系统语音由 Windows 自带，离线可用，但听起来比较机械。',
+}
 const errText = e => String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 function TTS() {
@@ -427,7 +433,9 @@ function TTS() {
   const [st, setSt] = useState(null)
   const [voices, setVoices] = useState([])
   const [sysVoices, setSysVoices] = useState(() => speechSynthesis.getVoices())
+  const [edgeVoices, setEdgeVoices] = useState([])
   const [previewing, setPreviewing] = useState(false)
+  useEffect(() => { window.api.ttsEdgeVoices().then(setEdgeVoices).catch(() => {}) }, [])
 
   // 打开本页就启动 F5 服务、加载模型，试听和朗读时不用再等
   useEffect(() => {
@@ -467,10 +475,17 @@ function TTS() {
     toast(`已添加音色“${name}”`, 'success')
   }
   const removeVoice = () => set({ customVoices: t.customVoices.filter(v => v.refAudio !== current.refAudio), f5Voice: null })
-  const preview = async () => {
+  const preview = async (voice = t.edgeVoice) => {
     setPreviewing(true)
     try {
-      if (t.engine === 'f5') {
+      if (t.engine === 'edge') {
+        const en = edgeVoices.find(v => v.id === voice)?.lang === 'en'
+        const data = await window.api.ttsEdgeSynth(en ? SAMPLE_EN : SAMPLE, voice)
+        const audio = new Audio(URL.createObjectURL(new Blob([data], { type: 'audio/mpeg' })))
+        audio.preservesPitch = true
+        audio.playbackRate = t.rate
+        await audio.play()
+      } else if (t.engine === 'f5') {
         if (current && t.f5Voice?.refAudio !== current.refAudio) await pickVoice(current.refAudio)
         const data = await window.api.ttsSynth(SAMPLE)
         const audio = new Audio(URL.createObjectURL(new Blob([data], { type: 'audio/wav' })))
@@ -501,13 +516,13 @@ function TTS() {
     <>
       <div className="eyebrow">READ ALOUD</div>
       <h2>朗读</h2>
-      <div className="set-hint">F5-TTS 是“静听”听书软件用的开源语音大模型，在本机显卡上运行，语气自然，还能克隆任意人声。</div>
+      <div className="set-hint">{ENGINE_HINT[t.engine] || ENGINE_HINT.system}</div>
       <div className="set-card">
         <div className="set-row">
           <span className="k">语音引擎</span>
           <div className="v">
             <div className="seg">
-              {[['f5', 'F5-TTS 大模型'], ['system', '系统语音']].map(([v, l]) => (
+              {[['f5', 'F5-TTS 大模型'], ['edge', '云端免费语音'], ['system', '系统语音']].map(([v, l]) => (
                 <button key={v} className={t.engine === v ? 'active' : ''} onClick={() => set({ engine: v })}>{l}</button>
               ))}
             </div>
@@ -536,6 +551,19 @@ function TTS() {
               </div>
             </div>
           </>
+        ) : t.engine === 'edge' ? (
+          <>
+            {[['edgeVoice', '中文书', 'zh'], ['edgeVoiceEn', '英文书', 'en']].map(([key, label, lang]) => (
+              <div className="set-row" key={key}>
+                <span className="k">{label}</span>
+                <div className="v">
+                  <select className="input" value={t[key]} onChange={e => { set({ [key]: e.target.value }); preview(e.target.value) }}>
+                    {edgeVoices.filter(v => v.lang === lang).map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
+                  </select>
+                </div>
+              </div>
+            ))}
+          </>
         ) : (
           <div className="set-row">
             <span className="k">系统音色</span>
@@ -555,8 +583,8 @@ function TTS() {
           </div>
         </div>
       </div>
-      <div className="set-hint">变速不变调，朗读中调整立即生效。克隆音色请选一段 5–15 秒、没有背景音乐的清晰人声。</div>
-      <button className="btn" onClick={preview} disabled={previewing || (t.engine === 'f5' && !current)}>{previewing ? '合成中…' : '试听'}</button>
+      <div className="set-hint">变速不变调，朗读中调整立即生效。{t.engine === 'edge' ? '按每章的文字自动选中文或英文声音；换声音时会念一句试听。' : t.engine === 'f5' ? '克隆音色请选一段 5–15 秒、没有背景音乐的清晰人声。' : ''}</div>
+      <button className="btn" onClick={() => preview()} disabled={previewing || (t.engine === 'f5' && !current)}>{previewing ? '合成中…' : '试听'}</button>
     </>
   )
 }

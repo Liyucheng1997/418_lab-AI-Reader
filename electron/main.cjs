@@ -7,6 +7,7 @@ const { Store, mergeDeep } = require('./store.cjs')
 const { streamChat, listModels, subscriptionStatus } = require('./ai.cjs')
 const updater = require('./updater.cjs')
 const f5 = require('./tts.cjs')
+const edge = require('./edge-tts.cjs')
 const { OcrManager } = require('./ocr.cjs')
 const linked = require('./linked.cjs')
 const covers = require('./covers.cjs')
@@ -611,6 +612,8 @@ function setupIpc() {
 
   h('tts:synth', text => f5.synth(store.data.settings.tts, text))
   h('tts:cancel', () => f5.cancel())
+  h('tts:edge-synth', async (text, voice) => new Uint8Array(await edge.synth(text, voice)))
+  h('tts:edge-voices', () => edge.VOICES)
   h('tts:voices', cfg => f5.voices(cfg || store.data.settings.tts))
   h('tts:status', cfg => f5.status(cfg || store.data.settings.tts))
   h('tts:pick-file', async kind => {

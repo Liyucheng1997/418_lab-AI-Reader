@@ -1,9 +1,20 @@
 // 朗读：逐句朗读并高亮正在读的句子，页面跟着翻；朗读中双击某句即从那里读起
 //   f5：F5-TTS 本地大模型（与“静听”同一模型），边播边预合成后面几段，几乎无停顿
+//   edge：云端免费语音（微软在线神经语音，与 AI Bot 的语音回复同一接口），接近真人，要联网
 //   system：系统语音合成（不需要任何环境，但比较机械）
 
 export function listVoices() {
   return speechSynthesis.getVoices()
+}
+
+const errMsg = e => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+const ENGINE_NAME = { f5: 'F5-TTS', edge: '云端语音' }
+
+// 云端语音按这一块（一章 / 一页）的文字选中文还是英文声音：汉字占一成以上就算中文书
+export function edgeVoiceFor(cfg, text) {
+  const cjk = (text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g) || []).length
+  const latin = (text.match(/[A-Za-z]/g) || []).length
+  return cjk * 10 >= cjk + latin / 4 || !latin ? cfg.edgeVoice || 'zh-CN-XiaoxiaoNeural' : cfg.edgeVoiceEn || 'en-US-AvaMultilingualNeural'
 }
 
 const SENT_END = /[。！？!?；;….]["”’』」）)]*$/
@@ -172,13 +183,14 @@ export class Narrator {
     this.onState(true)
     const token = ++this.token
     const alive = () => this.playing && token === this.token
-    let engine = this.cfg.engine === 'f5' ? 'f5' : 'system'
+    let engine = ['f5', 'edge'].includes(this.cfg.engine) ? this.cfg.engine : 'system'
     if (engine === 'f5') {
       const st = await window.api.ttsStatus().catch(e => ({ found: true, error: e.message }))
       if (!alive()) return
       if (!st.found || st.error) {
-        this.onNotice(st.found ? `F5-TTS 启动失败，改用系统语音：${st.error}` : '没有找到 F5-TTS 环境，改用系统语音（可在设置 → 朗读里指定）', 'error')
-        engine = 'system'
+        // 没装 F5 的电脑：用云端免费语音，比系统语音自然得多
+        this.onNotice(st.found ? `F5-TTS 启动失败，改用云端语音：${st.error}` : '没有找到 F5-TTS 环境，改用云端免费语音（可在设置 → 朗读里切换）', 'error')
+        engine = 'edge'
       } else if (!st.loaded) this.onNotice('正在加载 F5-TTS 语音模型，首次大约需要 20 秒…')
     }
     let chunk = await this.source.first(from)
@@ -191,13 +203,14 @@ export class Narrator {
       if (items.length > 1 && items.at(-1).incomplete) carry = items.pop().text // PDF 页尾半句并入下一页
       const current = chunk
       try {
-        if (engine === 'f5') await this.playF5(groupSegments(items, 110, 40), alive, () => this.prefetchNext(current))
-        else for (const seg of groupSegments(items, 160, 160, false)) { if (!alive()) return; await this.speakSystem(seg) }
+        if (engine === 'system') for (const seg of groupSegments(items, 160, 160, false)) { if (!alive()) return; await this.speakSystem(seg) }
+        else await this.playRemote(this.segmentsFor(engine, items), this.synthFor(engine, items), alive, () => this.prefetchNext(current, engine))
       } catch (e) {
         if (!alive()) return
-        this.onNotice(`F5-TTS 合成失败，改用系统语音：${String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`, 'error')
-        engine = 'system'
-        carry = prevCarry // 用系统语音重读这一块
+        const next = engine === 'f5' ? 'edge' : 'system' // F5 → 云端语音 → 系统语音
+        this.onNotice(`${ENGINE_NAME[engine]}合成失败，改用${next === 'edge' ? '云端语音' : '系统语音'}：${errMsg(e)}`, 'error')
+        engine = next
+        carry = prevCarry // 换个引擎重读这一块
         continue
       }
       if (!alive()) return
@@ -206,28 +219,41 @@ export class Narrator {
       if (!alive()) return
       if (!chunk && carry) {
         const seg = { text: carry, parts: [{ text: carry }] }
-        await (engine === 'f5' ? this.playF5([seg], alive) : this.speakSystem(seg))
+        await (engine === 'system' ? this.speakSystem(seg) : this.playRemote([seg], this.synthFor(engine, [seg]), alive).catch(() => {}))
       }
     }
     if (token === this.token) this.stop()
   }
 
-  // 本块快读完时，把下一章开头两段先合成好（结果缓存在服务端，到时直接取）
-  prefetchNext(chunk) {
+  // 朗读段的长短：F5 在本机显卡上合成，段短出声快；云端每段固定约 1 秒往返，段长一些停顿少
+  segmentsFor(engine, items) {
+    return engine === 'edge' ? groupSegments(items, 200, 60) : groupSegments(items, 110, 40)
+  }
+
+  // 合成函数：云端语音按这一块的语言选中文 / 英文声音
+  synthFor(engine, items) {
+    if (engine !== 'edge') return text => window.api.ttsSynth(text)
+    const voice = edgeVoiceFor(this.cfg, items.map(it => it.text).join(''))
+    return text => window.api.ttsEdgeSynth(text, voice)
+  }
+
+  // 本块快读完时，把下一章开头两段先合成好（结果缓存在主进程 / 服务端，到时直接取）
+  prefetchNext(chunk, engine) {
     if (!this.source.peek || chunk.prefetched) return
     chunk.prefetched = true
     Promise.resolve(this.source.peek(chunk)).then(items => {
       if (!items?.length) return
-      for (const seg of groupSegments(items, 110, 40).slice(0, 2)) window.api.ttsSynth(seg.text).catch(() => {})
+      const synth = this.synthFor(engine, items)
+      for (const seg of this.segmentsFor(engine, items).slice(0, 2)) synth(seg.text).catch(() => {})
     }).catch(() => {})
   }
 
   // 预先合成后面两段，当前段一播完下一段就已就绪；剩最后两段时开始准备下一块
-  async playF5(segs, alive, nearEnd) {
+  async playRemote(segs, synth, alive, nearEnd) {
     const jobs = []
     const fetchSeg = i => {
       if (i < segs.length && !jobs[i]) {
-        jobs[i] = window.api.ttsSynth(segs[i].text)
+        jobs[i] = synth(segs[i].text)
         jobs[i].catch(() => {})
       }
     }
@@ -247,7 +273,7 @@ export class Narrator {
   // 一段里有几句：按字数比例估算每句的时间，播到哪句高亮哪句
   playAudio(data, parts) {
     return new Promise(resolve => {
-      const url = URL.createObjectURL(new Blob([data], { type: 'audio/wav' }))
+      const url = URL.createObjectURL(new Blob([data], { type: data[0] === 0xff || data[0] === 0x49 ? 'audio/mpeg' : 'audio/wav' })) // 云端是 MP3，F5 是 WAV
       const audio = new Audio(url)
       audio.preservesPitch = true // 变速不变调
       audio.playbackRate = this.cfg.rate || 1
