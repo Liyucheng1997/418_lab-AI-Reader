@@ -6,6 +6,7 @@ import Reader from './reader/Reader.jsx'
 import SettingsDialog from './settings/SettingsDialog.jsx'
 import { UpdateBanner } from './settings/update.jsx'
 import MindMap from './mindmap/MindMap.jsx'
+import { groupBooks } from './library/model.js'
 
 const JUNK_META = /^(administrator|admin|user|unknown|anonymous|untitled|microsoft|作者|无标题|未知)\b|crack|^document\d*$|\.(docx?|pdf|indd|tex)$/i
 
@@ -15,6 +16,8 @@ export const useLib = () => useContext(LibCtx)
 export default function App() {
   const [lib, setLib] = useState(null)
   const [readingId, setReadingId] = useState(null)
+  const [readStart, setReadStart] = useState(null) // 打开时跳到哪里：{ page, fraction, compare }（换格式、对照阅读时用）
+  const [conversions, setConversions] = useState([]) // PDF 转 EPUB 的任务
   const [settingsTab, setSettingsTab] = useState(null)
   const [mindMapId, setMindMapId] = useState(null) // 从书库打开的思维导图
   const [parsing, setParsing] = useState(0)
@@ -29,6 +32,10 @@ export default function App() {
     window.api.onLibChanged(snap => setLib(l => ({ ...l, books: snap.books, folders: snap.folders })))
     // 后台联网找到封面后，单本更新
     window.api.onBookUpdated(book => setLib(l => ({ ...l, books: l.books.map(b => b.id === book.id ? book : b) })))
+    // PDF 转 EPUB：任务进度；转好的 EPUB 放到 PDF 旁边后书库会跟着更新（lib:changed）
+    window.api.convertList().then(setConversions)
+    window.api.onConvertJobs(setConversions)
+    window.api.onConvertDone(ev => toast(ev.error ? `《${ev.title}》转换好了，但保存 EPUB 失败：${ev.error}` : `《${ev.title}》已转换为 EPUB`, ev.error ? 'error' : 'success'))
   }, [])
 
   // ---------- 主题 ----------
@@ -116,8 +123,16 @@ export default function App() {
     window.api.onOpenFiles(open)
   }, [afterImport])
 
+  // 同一本书的多种格式并成一个条目
+  const grouped = useMemo(() => groupBooks(books || []), [books])
+  const convByBook = useMemo(() => new Map(conversions.filter(c => !c.delivered).map(c => [c.bookId, c])), [conversions])
+
   const api = useMemo(() => ({
     ...lib,
+    works: grouped.works,
+    workOf: id => grouped.byId.get(id),
+    conversions,
+    convOf: id => convByBook.get(id),
     setBooks: books => setLib(l => ({ ...l, books })),
     setFolders: folders => setLib(l => ({ ...l, folders })),
     async updateSettings(patch) {
@@ -131,10 +146,10 @@ export default function App() {
     },
     afterImport,
     parsing,
-    openBook: id => setReadingId(id),
+    openBook: (id, start = null) => { setReadStart(start); setReadingId(id) },
     openMindMap: id => setMindMapId(id),
     openSettings: (tab = 'general') => setSettingsTab(tab),
-  }), [lib, afterImport, parsing])
+  }), [lib, afterImport, parsing, grouped, conversions, convByBook])
 
   if (!lib) return null
   const reading = readingId && lib.books.find(b => b.id === readingId)
@@ -143,7 +158,7 @@ export default function App() {
     <LibCtx.Provider value={api}>
       <div className="app">
         {reading
-          ? <Reader key={reading.id} book={reading} onClose={() => setReadingId(null)} />
+          ? <Reader key={reading.id} book={reading} start={readStart} onClose={() => { setReadStart(null); setReadingId(null) }} />
           : <Library />}
       </div>
       {mindBook && (

@@ -1,26 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Search, LayoutGrid, List, Plus, ChevronDown, FolderInput, Download, Folder, ChevronRight,
-  BookOpen, Star, Check, X, FolderPlus, Trash2, Library as LibIcon, Cloud, HardDrive, FolderSync,
+  BookOpen, Star, Check, X, FolderPlus, Trash2, Library as LibIcon, Cloud, HardDrive, FolderSync, FileOutput,
 } from 'lucide-react'
 import { useLib } from '../App.jsx'
 import { openMenu, Modal } from '../lib/ui.jsx'
 import { coverURL } from '../lib/foliate.js'
 import Sidebar from './Sidebar.jsx'
 import Discover from './Discover.jsx'
+import Conversions from './Conversions.jsx'
 import {
-  filterBooks, sortBooks, folderPath, childrenOf, countIn, FORMAT_LABEL, formatDate, pct,
+  filterBooks, sortBooks, folderPath, childrenOf, countIn, formatLabel, formatsOf, formatDate, pct,
 } from './model.js'
-import { bookMenu, folderMenu, newFolder, folderTreeItems, addToFolder, deleteBooks, linkFolder } from './actions.js'
+import { bookMenu, folderMenu, newFolder, folderTreeItems, addToFolder, deleteBooks, linkFolder, memberIds, convertBooks, convertible } from './actions.js'
 import { drag, startBookDrag, endDrag, hasFiles } from './dnd.js'
 
 const VIEW_TITLE = { all: '全部图书', recent: '最近阅读', favorite: '收藏', unfiled: '未分类' }
 const STATUS_TITLE = { reading: '在读', finished: '已读完' }
+const CONV_SHORT = { queued: '排队中', paused: '已暂停', error: '转换出错', canceled: '已取消', done: '正在保存' }
 const SORTS = [['lastRead', '最近阅读'], ['added', '添加时间'], ['title', '书名'], ['author', '作者'], ['progress', '阅读进度']]
 
 export default function Library() {
   const lib = useLib()
-  const { books, folders, settings } = lib
+  const { folders, settings } = lib
+  const books = lib.works // 同一本书的多种格式并成一个条目
   const [view, setViewRaw] = useState(() => {
     try { return JSON.parse(sessionStorage.getItem('lib-view')) || { type: 'all' } } catch { return { type: 'all' } }
   })
@@ -132,7 +135,7 @@ export default function Library() {
           {lib.parsing > 0 && <span className="parse-tip"><span className="spinner" />正在读取封面…</span>}
         </div>
 
-        {view.type === 'discover' ? <Discover /> : <>
+        {view.type === 'discover' ? <Discover /> : view.type === 'convert' ? <Conversions /> : <>
         <div className="lib-head">
           <div className="titles">
             <div className="crumbs">
@@ -198,7 +201,10 @@ export default function Library() {
               { sep: true },
               { label: '新建文件夹…', icon: FolderPlus, onClick: () => newFolder(lib, null, f => addToFolder(lib, sel, f)) },
             ])}><Folder size={14} />添加到文件夹</button>
-            <button className="btn btn-sm" onClick={() => lib.updateBooks(sel, { favorite: !selBooks.every(b => b.favorite) })}><Star size={14} />收藏</button>
+            <button className="btn btn-sm" onClick={() => lib.updateBooks(memberIds(lib, sel), { favorite: !selBooks.every(b => b.favorite) })}><Star size={14} />收藏</button>
+            {convertible(selBooks).length > 0 && (
+              <button className="btn btn-sm" onClick={() => convertBooks(lib, convertible(selBooks))}><FileOutput size={14} />转为 EPUB</button>
+            )}
             <button className="btn btn-sm btn-danger" onClick={() => deleteBooks(lib, sel, () => setSel([]))}><Trash2 size={14} />删除</button>
             <button className="icon-btn" title="取消选择" onClick={() => setSel([])}><X size={16} /></button>
           </div>
@@ -231,14 +237,14 @@ function FolderChip({ folder, setView }) {
       }}>
       <Folder size={17} strokeWidth={1.75} className="ico" />
       {folder.name}
-      <span className="count">{countIn(lib.books, lib.folders, folder.id, lib.settings.showSubfolderItems)}</span>
+      <span className="count">{countIn(lib.works, lib.folders, folder.id, lib.settings.showSubfolderItems)}</span>
     </div>
   )
 }
 
 export function Cover({ book, mini }) {
-  const fmt = FORMAT_LABEL[book.format] || book.format.toUpperCase()
-  if (book.cover) return <img src={coverURL(book.id, book.cover)} alt="" draggable={false} loading="lazy" />
+  const fmt = formatLabel(book)
+  if (book.cover) return <img src={coverURL(book.coverId || book.id, book.cover)} alt="" draggable={false} loading="lazy" />
   if (mini) return <span>{fmt}</span>
   return (
     <div className="cover-ph">
@@ -258,12 +264,15 @@ function Where({ book, inline }) {
 }
 
 function BookCard({ book, selected, index, ...handlers }) {
+  const lib = useLib()
+  const conv = formatsOf(book).map(m => lib.convOf(m.id)).find(Boolean)
   return (
     <div className={`book-card ${selected ? 'selected' : ''}`} draggable onDragEnd={endDrag}
       style={{ animationDelay: Math.min(index, 24) * 18 + 'ms' }} {...handlers}>
       <div className="cover">
         <Cover book={book} />
-        {book.cover > 0 && <span className="badge">{FORMAT_LABEL[book.format]}</span>}
+        {book.cover > 0 && <span className="badge">{formatLabel(book)}</span>}
+        {conv && <span className="conv-tag" title={conv.message}><span className="spinner" />{conv.status === 'running' ? `转换中 ${Math.round(conv.percent)}%` : CONV_SHORT[conv.status] || '转换'}</span>}
         {book.favorite && <span className="fav"><Star size={12} fill="currentColor" /></span>}
         {book.linked && <Where book={book} />}
         {selected && <span className="check"><Check size={14} strokeWidth={3} /></span>}
@@ -304,7 +313,7 @@ function BookList({ list, sel, onClick, onContextMenu, onDragStart, sort, setSor
           <div className="mini-cover"><Cover book={b} mini /></div>
           <div className="t" title={b.title}>{b.favorite && <Star size={12} fill="#ffd60a" color="#ffd60a" />}{b.title}{b.linked && <Where book={b} inline />}</div>
           <div className="c">{b.author || '—'}</div>
-          <div className="c">{FORMAT_LABEL[b.format]}</div>
+          <div className="c">{formatLabel(b)}</div>
           <div className="c">
             {b.status === 'finished' ? <span className="status-dot done">已读完</span> : (
               <>

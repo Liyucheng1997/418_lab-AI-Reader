@@ -43,6 +43,15 @@ const DEFAULT_SETTINGS = {
     subModel: '', // 订阅用的模型：留空跟随 Claude Code 默认，或 opus / sonnet / haiku
     subFallback: true, // 订阅不可用或额度用完时改用 API Key
   },
+  // PDF 转 EPUB：用本机“PDF 电子书转换”项目的引擎（MinerU OCR + Claude 校对）
+  convert: {
+    engineDir: '', // 留空自动找“PDF 电子书转换”项目（487_PDF电子书转换）
+    tier: 'standard', // OCR：basic | standard | advanced
+    proofread: 'fast', // 校对：fast（只看文本）| careful（每页对照扫描图）| off
+    model: 'sonnet', // 校对模型：haiku | sonnet | opus（走 Claude Code 登录的订阅额度）
+    math: 'mathml', // 公式：mathml | svg
+    concurrency: 4, // 同时校对的批数
+  },
 }
 
 class Store {

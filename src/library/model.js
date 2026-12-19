@@ -2,6 +2,68 @@
 
 export const FORMAT_LABEL = { epub: 'EPUB', pdf: 'PDF', txt: 'TXT', mobi: 'MOBI', azw3: 'AZW3', azw: 'AZW', fb2: 'FB2', fbz: 'FB2', cbz: 'CBZ' }
 
+// ---------- 同一本书的多种格式 ----------
+// 书库里每个文件还是一条记录（进度、笔记按文件各存各的，因为不同格式的位置对不上），
+// 显示时把同一本书的几种格式并成一张卡片：
+//   · 自动：同一个文件夹里文件名相同、只是扩展名不同（如 PDF 转出来的 EPUB）
+//   · 手动：右键“合并为同一本书”（记在 work 字段）；“拆分”后记 solo，不再自动合并
+const FORMAT_RANK = ['epub', 'azw3', 'azw', 'mobi', 'fb2', 'fbz', 'txt', 'pdf', 'cbz'] // 默认先开哪种
+const rank = f => { const i = FORMAT_RANK.indexOf(f); return i < 0 ? 99 : i }
+const stem = name => name.replace(/\.(fb2\.zip|[^.]+)$/i, '').trim().toLowerCase()
+
+function workKey(b) {
+  if (b.work) return 'w|' + b.work
+  if (b.solo) return 's|' + b.id
+  if (!b.linked) return 'o|' + stem(b.fileName)
+  const rel = b.linked.rel.replace(/\\/g, '/').toLowerCase()
+  return `l|${b.linked.root}|${rel.slice(0, rel.lastIndexOf('/') + 1)}|${stem(b.fileName)}`
+}
+
+// 合并后的“一本书”：以最近读过的那种格式为主（没读过就按 FORMAT_RANK），formats 是它的全部文件记录
+function makeWork(members) {
+  const formats = [...members].sort((a, b) => rank(a.format) - rank(b.format))
+  const primary = formats.filter(m => m.lastReadAt > 0).sort((a, b) => b.lastReadAt - a.lastReadAt)[0] || formats[0]
+  const covered = primary.cover ? primary : formats.find(m => m.cover)
+  return {
+    ...primary,
+    formats,
+    cover: covered?.cover || 0,
+    coverId: covered?.id,
+    favorite: formats.some(m => m.favorite),
+    folders: [...new Set(formats.flatMap(m => m.folders))],
+    addedAt: Math.max(...formats.map(m => m.addedAt)),
+    cloud: formats.every(m => m.cloud),
+    linked: primary.linked || formats.find(m => m.linked)?.linked,
+  }
+}
+
+// → { works: 书库里显示的条目（单一格式的就是记录本身）, byId: 任一文件记录的 id → 所属条目 }
+export function groupBooks(books) {
+  const buckets = new Map()
+  for (const b of books) {
+    const k = workKey(b)
+    const list = buckets.get(k)
+    if (list) list.push(b)
+    else buckets.set(k, [b])
+  }
+  const works = [], byId = new Map()
+  const add = members => {
+    const w = members.length === 1 ? members[0] : makeWork(members)
+    works.push(w)
+    for (const m of members) byId.set(m.id, w)
+  }
+  for (const [k, members] of buckets) {
+    // 导入的书没有文件夹可比，只按文件名：同名同格式的多半是两本不同的书，不合并
+    const clash = members.length > 1 && k.startsWith('o|') && new Set(members.map(m => m.format)).size < members.length
+    if (clash) members.forEach(m => add([m]))
+    else add(members)
+  }
+  return { works, byId }
+}
+
+export const formatsOf = b => b.formats || [b]
+export const formatLabel = b => [...new Set(formatsOf(b).map(m => FORMAT_LABEL[m.format] || m.format.toUpperCase()))].join(' · ')
+
 export function childrenOf(folders, parentId) {
   return folders.filter(f => (f.parentId || null) === (parentId || null)).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
 }
@@ -27,7 +89,7 @@ export function filterBooks(books, folders, view, { query, showSub }) {
     case 'recent': list = books.filter(b => b.lastReadAt > 0); break
     case 'favorite': list = books.filter(b => b.favorite); break
     case 'unfiled': list = books.filter(b => !b.folders.length); break
-    case 'format': list = books.filter(b => (FORMAT_LABEL[b.format] || b.format) === view.value); break
+    case 'format': list = books.filter(b => formatsOf(b).some(m => (FORMAT_LABEL[m.format] || m.format) === view.value)); break
     case 'status': list = books.filter(b => b.status === view.value); break
     case 'storage': list = books.filter(b => view.value === 'cloud' ? b.cloud : !b.cloud); break
     case 'folder': {
@@ -37,7 +99,7 @@ export function filterBooks(books, folders, view, { query, showSub }) {
     }
   }
   const q = query.trim().toLowerCase()
-  if (q) list = list.filter(b => (b.title + ' ' + b.author + ' ' + b.fileName).toLowerCase().includes(q))
+  if (q) list = list.filter(b => formatsOf(b).some(m => (m.title + ' ' + m.author + ' ' + m.fileName).toLowerCase().includes(q)))
   return list
 }
 

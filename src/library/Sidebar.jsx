@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import {
   Library as LibIcon, Clock, Star, Inbox, FileText, Folder, FolderOpen, ChevronRight, Plus,
-  Settings, Moon, Sun, BookOpen, CheckCircle2, Sparkles, Cloud, HardDrive, FolderSync, Compass,
+  Settings, Moon, Sun, BookOpen, CheckCircle2, Sparkles, Cloud, HardDrive, FolderSync, Compass, FileOutput,
 } from 'lucide-react'
 import { useLib } from '../App.jsx'
 import { openMenu, toast } from '../lib/ui.jsx'
-import { childrenOf, countIn, descendants, FORMAT_LABEL } from './model.js'
+import { childrenOf, countIn, descendants, FORMAT_LABEL, formatsOf } from './model.js'
 import { folderMenu, newFolder, addToFolder, errText } from './actions.js'
 import { drag, startFolderDrag, endDrag, hasFiles } from './dnd.js'
 
@@ -13,9 +13,12 @@ const same = (a, b) => a.type === b.type && a.value === b.value
 
 export default function Sidebar({ view, setView }) {
   const lib = useLib()
-  const { books, folders, settings } = lib
+  const { folders, settings } = lib
+  const books = lib.works // 同一本书的多种格式算一本
   const [rootDrop, setRootDrop] = useState(false)
-  const formats = [...new Set(books.map(b => FORMAT_LABEL[b.format] || b.format))].sort()
+  const labelsOf = b => formatsOf(b).map(m => FORMAT_LABEL[m.format] || m.format)
+  const formats = [...new Set(books.flatMap(labelsOf))].sort()
+  const converting = lib.conversions.filter(c => !c.delivered && ['running', 'queued'].includes(c.status)).length
   const dark = document.documentElement.dataset.theme === 'dark'
 
   const Item = ({ v, icon: Icon, label, count }) => (
@@ -42,6 +45,7 @@ export default function Sidebar({ view, setView }) {
           <Item v={{ type: 'all' }} icon={LibIcon} label="全部图书" count={books.length} />
           <Item v={{ type: 'recent' }} icon={Clock} label="最近阅读" />
           <Item v={{ type: 'discover' }} icon={Compass} label="为你推荐" />
+          <Item v={{ type: 'convert' }} icon={FileOutput} label="格式转换" count={converting || null} />
           <Item v={{ type: 'favorite' }} icon={Star} label="收藏" count={books.filter(b => b.favorite).length || null} />
           <Item v={{ type: 'unfiled' }} icon={Inbox} label="未分类" count={books.filter(b => !b.folders.length).length || null} />
         </div>
@@ -85,7 +89,7 @@ export default function Sidebar({ view, setView }) {
             <div className="sb-group-head"><span>格式</span></div>
             {formats.map(f => (
               <Item key={f} v={{ type: 'format', value: f }} icon={FileText} label={f}
-                count={books.filter(b => (FORMAT_LABEL[b.format] || b.format) === f).length} />
+                count={books.filter(b => labelsOf(b).includes(f)).length} />
             ))}
           </div>
         )}
@@ -105,7 +109,8 @@ export default function Sidebar({ view, setView }) {
 
 function FolderNode({ folder, depth, view, setView }) {
   const lib = useLib()
-  const { folders, books, settings } = lib
+  const { folders, settings } = lib
+  const books = lib.works
   const [drop, setDrop] = useState(null) // before | after | into
   const kids = childrenOf(folders, folder.id)
   const active = view.type === 'folder' && view.value === folder.id

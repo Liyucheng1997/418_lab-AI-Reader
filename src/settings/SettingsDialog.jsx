@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Settings, Sparkles, Info, X, Eye, EyeOff, Keyboard, AudioLines, LibraryBig } from 'lucide-react'
+import { Settings, Sparkles, Info, X, Eye, EyeOff, Keyboard, AudioLines, LibraryBig, FileOutput } from 'lucide-react'
 import { useLib } from '../App.jsx'
 import { toast, promptDialog } from '../lib/ui.jsx'
 import { useUpdateState, updateText } from './update.jsx'
@@ -37,6 +37,7 @@ export default function SettingsDialog({ tab: initial, onClose }) {
             <Nav id="ai" icon={Sparkles}>AI 助手</Nav>
             <Nav id="sources" icon={LibraryBig}>在线书源</Nav>
             <Nav id="tts" icon={AudioLines}>朗读</Nav>
+            <Nav id="convert" icon={FileOutput}>PDF 转换</Nav>
             <Nav id="keys" icon={Keyboard}>快捷键</Nav>
             <Nav id="about" icon={Info}>关于</Nav>
           </div>
@@ -46,6 +47,7 @@ export default function SettingsDialog({ tab: initial, onClose }) {
             {tab === 'ai' && <AI />}
             {tab === 'sources' && <BookSources />}
             {tab === 'tts' && <TTS />}
+            {tab === 'convert' && <Convert />}
             {tab === 'keys' && <Keys />}
             {tab === 'about' && <About />}
           </div>
@@ -546,11 +548,109 @@ function TTS() {
   )
 }
 
+// PDF 转 EPUB：引擎在本机的“PDF 电子书转换”项目里（MinerU OCR + Claude 校对），这里只选档位
+function Convert() {
+  const lib = useLib()
+  const c = lib.settings.convert
+  const set = patch => lib.updateSettings({ convert: patch })
+  const [st, setSt] = useState(null)
+  useEffect(() => {
+    let alive = true
+    setSt(null)
+    window.api.convertStatus(true).then(s => alive && setSt(s)) // 打开本页就把转换服务启动起来，顺便看登录状态
+    return () => { alive = false }
+  }, [c.engineDir])
+
+  const claude = st?.info?.claude
+  const [cls, text] = !st ? ['', '正在检查…']
+    : !st.found ? ['err', '没有找到转换引擎']
+    : st.error ? ['err', st.error]
+    : !st.running ? ['', '已找到，用到时自动启动']
+    : claude && !claude.ok && c.proofread !== 'off' ? ['err', '引擎已就绪，但 Claude Code 没有登录（校对用不了）']
+    : ['ok', `已就绪${claude?.subscription ? ` · Claude ${claude.subscription} 订阅` : ''}`]
+  const Seg = ({ k, options }) => (
+    <div className="seg">
+      {options.map(([v, l]) => <button key={v} className={c[k] === v ? 'active' : ''} onClick={() => set({ [k]: v })}>{l}</button>)}
+    </div>
+  )
+
+  return (
+    <>
+      <div className="eyebrow">PDF TO EPUB</div>
+      <h2>PDF 转换</h2>
+      <div className="set-hint">
+        把扫描版 PDF 转成可调字体、可复制做笔记的 EPUB：本机显卡跑 MinerU 识别版面和文字，Claude 找出认错的字、拆开的段落，再排成带目录的 EPUB。
+        成品保存在 PDF 同一个文件夹里，并和原书合并成一本，可以两栏对照着读。在书库里右键 PDF →“转换为 EPUB”。
+      </div>
+      <div className="set-card">
+        <div className="set-row">
+          <span className="k">转换引擎</span>
+          <div className="v"><span className={`status-line ${cls}`}>{text}</span></div>
+        </div>
+        <div className="set-row">
+          <span className="k">引擎位置</span>
+          <div className="v">
+            <input className="input" readOnly value={c.engineDir || (st?.dir ? `自动：${st.dir}` : '自动检测（487_PDF电子书转换）')} />
+            <button className="btn btn-sm" onClick={async () => { const p = await window.api.convertPickEngine(); if (p) set({ engineDir: p }) }}>选择…</button>
+            {c.engineDir && <button className="btn btn-sm" onClick={() => set({ engineDir: '' })}>自动</button>}
+          </div>
+        </div>
+      </div>
+      <div className="set-card">
+        <div className="set-row">
+          <span className="k">OCR 识别</span>
+          <div className="v">
+            <Seg k="tier" options={[['basic', '基础'], ['standard', '标准'], ['advanced', '高级']]} />
+            <span className="hint">{{ basic: '只用小模型，最快', standard: '推荐', advanced: '更慢，适合版面复杂或扫描质量差的书' }[c.tier]}</span>
+          </div>
+        </div>
+        <div className="set-row">
+          <span className="k">校对</span>
+          <div className="v">
+            <Seg k="proofread" options={[['fast', '快速'], ['careful', '精校'], ['off', '不校对']]} />
+            <span className="hint">{{ fast: '只看文本，拿不准的页才对照扫描图', careful: '每页都对照扫描图，额度约 4 倍', off: '不消耗 Claude 额度' }[c.proofread]}</span>
+          </div>
+        </div>
+        {c.proofread !== 'off' && (
+          <>
+            <div className="set-row">
+              <span className="k">校对模型</span>
+              <div className="v">
+                <Seg k="model" options={[['haiku', 'Haiku'], ['sonnet', 'Sonnet'], ['opus', 'Opus']]} />
+                <span className="hint">{{ haiku: '最省', sonnet: '推荐', opus: '最仔细，额度消耗是 Sonnet 的数倍' }[c.model]}</span>
+              </div>
+            </div>
+            <div className="set-row">
+              <span className="k">同时校对</span>
+              <div className="v">
+                <input type="range" min={1} max={8} step={1} value={c.concurrency} onChange={e => set({ concurrency: +e.target.value })} style={{ flex: 1 }} />
+                <span className="tabular" style={{ width: 50, textAlign: 'right' }}>{c.concurrency} 批</span>
+              </div>
+            </div>
+          </>
+        )}
+        <div className="set-row">
+          <span className="k">公式</span>
+          <div className="v">
+            <Seg k="math" options={[['mathml', 'MathML'], ['svg', 'SVG 图片']]} />
+            <span className="hint">{c.math === 'mathml' ? '矢量，跟随字号和深色模式' : '给不支持 MathML 的阅读器用'}</span>
+          </div>
+        </div>
+      </div>
+      <div className="set-hint">
+        校对走本机 Claude Code 登录的订阅额度，不用 API Key。300 页的书约 8 分钟；额度用完时 OCR 照常跑完，校对每 15 分钟自动重试，也可以“直接生成”。
+        关掉 AI Reader 转换会停下，下次打开自动接着转。
+      </div>
+    </>
+  )
+}
+
 function Keys() {
   const rows = [
     ['← / →、PageUp / PageDown、空格', '翻页'],
     ['鼠标滚轮', '翻页（分页模式）'],
     ['Ctrl + F', '书内搜索 / 书库搜索'],
+    ['Ctrl + \\', '对照原文：两栏并排（这本书同时有 EPUB 和 PDF 时）'],
     ['Ctrl + B', '添加 / 删除书签'],
     ['Ctrl + D', '打开目录'],
     ['Ctrl + J', '打开 AI 助手'],

@@ -2,14 +2,63 @@
 import {
   FolderPlus, Pencil, Trash2, Download, FolderInput, BookOpen, Star, StarOff, FolderMinus,
   FolderOpen, Info, CheckCircle2, Circle, BookMarked, Folder, FolderSync, RefreshCw, Unlink,
-  CloudDownload, CloudOff, ImageDown, Network,
+  CloudDownload, CloudOff, ImageDown, Network, FileOutput, Combine, Split, Columns2, Files,
 } from 'lucide-react'
-import { childrenOf } from './model.js'
+import { childrenOf, formatsOf, FORMAT_LABEL, pct } from './model.js'
 import { confirmDialog, promptDialog, toast } from '../lib/ui.jsx'
 
 export const errText = e => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 // 关联文件夹的操作会改动磁盘上的文件（重名、权限、OneDrive 占用都可能失败），失败就提示原因
 export const guard = fn => async (...args) => { try { return await fn(...args) } catch (e) { toast(errText(e), 'error') } }
+
+// 书库里的一个条目可能是同一本书的几种格式（几个文件）：归类、收藏、删除等操作对它们一起生效
+export const memberIds = (lib, ids) => [...new Set([].concat(ids).flatMap(id => formatsOf(lib.workOf(id) || { id }).map(m => m.id)))]
+
+// ---------- PDF 转 EPUB ----------
+// 还没有 EPUB 的 PDF，或者 EPUB 是之前转出来的（可以重新转换覆盖）
+export const convertible = works => works.map(w => {
+  const fs = formatsOf(w)
+  const pdf = fs.find(m => m.format === 'pdf')
+  const epub = fs.find(m => m.format === 'epub')
+  return pdf && (!epub || epub.convertedFrom) ? pdf : null
+}).filter(Boolean)
+
+export const convertBooks = guard(async (lib, pdfs) => {
+  if (!pdfs.length) return
+  const st = await window.api.convertStatus()
+  if (!st.found) {
+    const ok = await confirmDialog({
+      title: '没有找到转换引擎',
+      message: 'PDF 转 EPUB 用的是本机的“PDF 电子书转换”项目（OCR 模型和显卡都在它那边）。\n请在设置里指定它所在的文件夹。',
+      okText: '打开设置', icon: FileOutput,
+    })
+    if (ok) lib.openSettings('convert')
+    return
+  }
+  let res = await window.api.convertStart(pdfs.map(b => b.id), false)
+  if (res.conflicts?.length) {
+    const ok = await confirmDialog({
+      title: res.conflicts.length > 1 ? `有 ${res.conflicts.length} 本书已经有同名的 EPUB` : '已经有一个同名的 EPUB',
+      message: `${res.conflicts.slice(0, 4).map(c => c.name).join('\n')}${res.conflicts.length > 4 ? '\n…' : ''}\n\n转换完成后会覆盖它。`,
+      danger: true, okText: '转换并覆盖',
+    })
+    if (!ok) return
+    res = await window.api.convertStart(pdfs.map(b => b.id), true)
+  }
+  if (res.started) toast(res.started > 1 ? `已开始转换 ${res.started} 本书，可以在左侧“格式转换”里看进度` : '已开始转换，可以在左侧“格式转换”里看进度', 'success')
+  return res
+})
+
+// 手动合并 / 拆分同一本书的不同格式
+export const mergeBooks = guard(async (lib, works) => {
+  const ids = memberIds(lib, works.map(w => w.id))
+  await lib.updateBooks(ids, { work: crypto.randomUUID(), solo: false })
+  toast('已合并为同一本书，右键可以选择用哪种格式打开', 'success')
+})
+export const splitBook = guard(async (lib, work) => {
+  await lib.updateBooks(formatsOf(work).map(m => m.id), { work: null, solo: true })
+  toast('已拆分为单独的书')
+})
 
 export const newFolder = guard(async (lib, parentId, onCreated) => {
   const parent = lib.folders.find(f => f.id === parentId)
@@ -146,6 +195,7 @@ export function folderTreeItems(folders, onPick, parentId = null, exclude) {
 
 // 普通文件夹：归类（一本书可以在多个文件夹里）；关联文件夹：把文件移到 OneDrive 的那个目录
 export const addToFolder = guard(async (lib, ids, folder) => {
+  ids = memberIds(lib, ids)
   const imported = ids.filter(id => !lib.books.find(b => b.id === id)?.linked).length
   if (folder.linked && imported) {
     const ok = await confirmDialog({
@@ -160,15 +210,18 @@ export const addToFolder = guard(async (lib, ids, folder) => {
 })
 
 export const deleteBooks = guard(async (lib, ids, onDone) => {
+  const count = [].concat(ids).length // 条目数；一个条目可能有几种格式的文件
+  ids = memberIds(lib, ids)
   const books = ids.map(id => lib.books.find(b => b.id === id)).filter(Boolean)
   const linked = books.filter(b => b.linked)
   const own = books.length - linked.length
   if (linked.length && !own && linked.every(b => b.cloud)) return toast('这些书已经只在云端了')
   const ok = await confirmDialog({
-    title: books.length > 1 ? `删除这 ${books.length} 本书？` : '删除这本书？',
+    title: count > 1 ? `删除这 ${count} 本书？` : '删除这本书？',
     message: [
       linked.length && `OneDrive 里的书只删除本地副本，书仍保存在云端、也留在书库里，随时可以再下载。`,
       own && '导入的书连同书库中的副本、笔记和 AI 对话一起删除，原始文件不受影响。',
+      books.length > count && `其中有的书有多种格式，共 ${books.length} 个文件。`,
     ].filter(Boolean).join('\n'),
     danger: true, okText: linked.length && !own ? '删除本地副本' : '删除',
   })
@@ -179,16 +232,36 @@ export const deleteBooks = guard(async (lib, ids, onDone) => {
 })
 
 export function bookMenu(lib, books, view, { onEdit, clearSel }) {
-  const ids = books.map(b => b.id)
+  const ids = memberIds(lib, books.map(b => b.id))
   const one = books.length === 1 ? books[0] : null
+  const fmts = one ? formatsOf(one) : []
+  const pdf = fmts.find(m => m.format === 'pdf')
+  const text = fmts.find(m => m.format !== 'pdf' && m.format !== 'cbz') // 可重排的那种格式（EPUB 等）
+  const toConvert = convertible(books)
   const allFav = books.every(b => b.favorite)
   const inFolder = view.type === 'folder' && !lib.folders.find(f => f.id === view.value)?.linked
   const tree = folderTreeItems(lib.folders, f => addToFolder(lib, ids, f))
-  const linked = books.filter(b => b.linked)
+  const linked = ids.map(id => lib.books.find(b => b.id === id)).filter(b => b?.linked)
+  const all = ids.length
   return [
     one && { label: one.progress > 0 ? '继续阅读' : '开始阅读', icon: BookOpen, onClick: () => lib.openBook(one.id) },
+    fmts.length > 1 && {
+      label: '打开方式', icon: Files,
+      children: fmts.map(m => ({
+        label: `${FORMAT_LABEL[m.format] || m.format.toUpperCase()}${m.progress > 0 ? ` · 读到 ${pct(m.progress)}` : ''}`,
+        check: m.id === one.id, onClick: () => lib.openBook(m.id),
+      })),
+    },
+    pdf && text && { label: '对照原文阅读（两栏）', icon: Columns2, onClick: () => lib.openBook(text.id, { compare: true }) },
     one && { label: '思维导图（人物、概念）', icon: Network, onClick: () => lib.openMindMap(one.id) },
     one && { sep: true },
+    toConvert.length > 0 && {
+      label: toConvert.length > 1 ? `转换为 EPUB（${toConvert.length} 本 PDF）` : one && fmts.some(m => m.format === 'epub') ? '重新转换为 EPUB' : '转换为 EPUB（可调字体、可复制）',
+      icon: FileOutput, onClick: () => convertBooks(lib, toConvert),
+    },
+    books.length > 1 && { label: '合并为同一本书（不同格式）', icon: Combine, onClick: () => mergeBooks(lib, books) },
+    fmts.length > 1 && { label: '拆分为单独的书', icon: Split, onClick: () => splitBook(lib, one) },
+    (toConvert.length > 0 || books.length > 1 || fmts.length > 1) && { sep: true },
     {
       label: '添加 / 移动到文件夹', icon: FolderPlus,
       children: [
@@ -217,10 +290,10 @@ export function bookMenu(lib, books, view, { onEdit, clearSel }) {
     linked.some(b => b.cloud) && { label: '下载到本地', icon: CloudDownload, onClick: () => keepLocal(lib, linked.map(b => b.id), true) },
     { sep: true },
     {
-      label: linked.length === books.length ? '删除本地副本（只留在云端）' : books.length > 1 ? `删除 ${books.length} 本书` : '删除',
-      icon: linked.length === books.length ? CloudOff : Trash2, danger: true,
-      disabled: linked.length === books.length && linked.every(b => b.cloud),
-      onClick: () => deleteBooks(lib, ids, clearSel),
+      label: linked.length === all ? '删除本地副本（只留在云端）' : books.length > 1 ? `删除 ${books.length} 本书` : '删除',
+      icon: linked.length === all ? CloudOff : Trash2, danger: true,
+      disabled: linked.length === all && linked.every(b => b.cloud),
+      onClick: () => deleteBooks(lib, books.map(b => b.id), clearSel),
     },
   ]
 }

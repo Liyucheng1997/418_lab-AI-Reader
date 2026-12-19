@@ -12,6 +12,7 @@ const linked = require('./linked.cjs')
 const covers = require('./covers.cjs')
 const rec = require('./recommend.cjs')
 const { ZLibrary, SessionStore } = require('./zlibrary.cjs')
+const { Converter } = require('./convert.cjs')
 
 const SUPPORTED = ['epub', 'pdf', 'txt', 'mobi', 'azw3', 'azw', 'fb2', 'fbz', 'cbz']
 const DEV_URL = process.env.VITE_DEV_URL
@@ -57,6 +58,7 @@ if (!app.requestSingleInstanceLock()) app.quit()
 let win = null
 let ocr = null
 let store = null
+let converter = null
 let LIB_DIR, BOOK_DIR, COVER_DIR
 let pendingFiles = filesFromArgv(process.argv)
 const aiJobs = new Map()
@@ -573,6 +575,31 @@ function setupIpc() {
     return job
   })
 
+  // ---------- PDF 转 EPUB ----------
+  h('convert:status', start => converter.status(start))
+  h('convert:list', () => converter.list())
+  h('convert:action', (jobId, action) => converter.action(jobId, action))
+  h('convert:log', jobId => converter.log(jobId))
+  h('convert:pick-engine', async () => {
+    const res = await dialog.showOpenDialog(win, { title: '选择“PDF 电子书转换”项目所在的文件夹（里面有 run.py 和 .venv）', properties: ['openDirectory'] })
+    return res.canceled ? null : res.filePaths[0]
+  })
+  h('convert:start', async (ids, force) => {
+    const pdfs = ids.map(findBook).filter(b => b?.format === 'pdf')
+    const conflicts = []
+    for (const b of pdfs) {
+      const file = bookPath(b)
+      if (!file || !fs.existsSync(file)) throw new Error('找不到文件：' + b.fileName)
+      // EPUB 会放在 PDF 旁边：那里已经有同名的 EPUB、又不是之前转出来的，先问一声再覆盖
+      if (b.linked && fs.existsSync(epubBeside(file)) && !linkedBookAt(b.linked.root, epubBeside(file))?.convertedFrom) {
+        conflicts.push({ bookId: b.id, name: path.basename(epubBeside(file)) })
+      }
+    }
+    if (conflicts.length && !force) return { conflicts }
+    for (const b of pdfs) await converter.start(b, bookPath(b))
+    return { started: pdfs.length }
+  })
+
   // PDF 文字识别：indices 为要识别的页（0 起），front 表示当前页、插队优先
   h('ocr:get', bookId => ocr.status(bookId, true))
   h('ocr:start', (bookId, indices, total, front) => ocr.request(bookId, `book://file/${encodeURIComponent(bookId)}`, indices, total, front))
@@ -591,6 +618,54 @@ function setupIpc() {
 }
 
 const libSnapshot = () => ({ books: store.data.books, folders: store.data.folders, roots: store.data.linkedRoots })
+
+// ---------- PDF 转 EPUB：成品放到 PDF 同一个文件夹，同名、扩展名换成 .epub ----------
+const epubBeside = pdfFile => pdfFile.replace(/\.pdf$/i, '') + '.epub'
+function linkedBookAt(rootId, file) {
+  const root = store.data.linkedRoots.find(r => r.id === rootId)
+  const rel = root && path.relative(root.path, file).toLowerCase()
+  return root && store.data.books.find(b => b.linked?.root === rootId && b.linked.rel.toLowerCase() === rel)
+}
+// 转好的 EPUB 登记到书库，并和原来的 PDF 算作同一本书（书库里合并成一个条目，可以对照阅读）
+async function deliverEpub(conv, buf) {
+  const pdf = findBook(conv.bookId)
+  if (!pdf) throw new Error('原来的 PDF 已经不在书库里了')
+  let epub
+  if (pdf.linked) {
+    // 关联文件夹（OneDrive）：写到 PDF 旁边，重新扫描后它就是书库里的一本书，文件名相同会自动并到一起
+    const root = store.data.linkedRoots.find(r => r.id === pdf.linked.root)
+    const dest = epubBeside(bookPath(pdf))
+    fs.writeFileSync(dest, buf)
+    await scanRoot(root)
+    epub = linkedBookAt(root.id, dest)
+    if (!epub) throw new Error('EPUB 已保存到 ' + dest + '，但没能加入书库，请重新扫描关联文件夹')
+    if (pdf.work || pdf.solo) { // PDF 手动合并 / 拆分过：EPUB 跟着它
+      pdf.work ||= crypto.randomUUID()
+      pdf.solo = false
+      Object.assign(epub, { work: pdf.work, solo: false })
+    }
+  } else {
+    // 导入到书库的书：EPUB 也放进书库目录
+    epub = store.data.books.find(b => !b.linked && b.format === 'epub' && b.convertedFrom === pdf.id)
+    if (!epub) {
+      epub = {
+        id: crypto.randomUUID(), format: 'epub', fileName: path.basename(epubBeside(pdf.fileName)), size: buf.length,
+        title: pdf.title, author: pdf.author,
+        addedAt: now(), lastReadAt: 0, progress: 0, location: null,
+        cover: 0, favorite: false, status: 'unread', folders: [...pdf.folders], metaParsed: false,
+      }
+      store.data.books.push(epub)
+    }
+    fs.writeFileSync(path.join(BOOK_DIR, epub.id + '.epub'), buf)
+    pdf.work ||= crypto.randomUUID()
+    pdf.solo = false
+    Object.assign(epub, { size: buf.length, work: pdf.work, solo: false })
+  }
+  epub.convertedFrom = pdf.id
+  store.save()
+  if (win && !win.isDestroyed()) win.webContents.send('lib:changed', libSnapshot())
+  return epub
+}
 
 // OneDrive“释放空间 / 始终保留在此设备”
 async function keepLocal(books, keep) {
@@ -748,11 +823,18 @@ app.whenReady().then(() => {
     pageUrl: DEV_URL ? new URL('ocr.html', DEV_URL).href : 'app://bundle/ocr.html',
     notify: ev => { if (win && !win.isDestroyed()) win.webContents.send('ocr:progress', ev) },
   })
+  const toWin = (ch, payload) => { if (win && !win.isDestroyed()) win.webContents.send(ch, payload) }
+  converter = new Converter({
+    store, deliver: deliverEpub,
+    notify: list => toWin('convert:jobs', list),
+    done: ev => toWin('convert:done', ev),
+  })
   setupProtocols()
   setupIpc()
   createWindow()
   registerBossKey()
   setTimeout(rescanLinked, 3000)
+  setTimeout(() => converter.resumePending(), 6000) // 上次没转完的 PDF 接着转
   updater.setupUpdater(state => { if (win && !win.isDestroyed()) win.webContents.send('update:state', state) })
   if (store.data.settings.autoUpdate) setTimeout(() => updater.checkForUpdates(), 5000)
   nativeTheme.on('updated', () => {

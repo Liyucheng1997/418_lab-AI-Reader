@@ -77,6 +77,16 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('ocr:progress', listener)
   },
 
+  // PDF 转 EPUB
+  convertStatus: start => invoke('convert:status', start),
+  convertList: () => invoke('convert:list'),
+  convertStart: (bookIds, force) => invoke('convert:start', bookIds, force),
+  convertAction: (jobId, action) => invoke('convert:action', jobId, action),
+  convertLog: jobId => invoke('convert:log', jobId),
+  convertPickEngine: () => invoke('convert:pick-engine'),
+  onConvertJobs: fn => ipcRenderer.on('convert:jobs', (_e, list) => fn(list)),
+  onConvertDone: fn => ipcRenderer.on('convert:done', (_e, ev) => fn(ev)),
+
   recGet: () => invoke('rec:get'),
   zlibState: () => invoke('zlib:state'),
   zlibSave: cfg => invoke('zlib:save', cfg),

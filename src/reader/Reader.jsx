@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, List, Search, Bookmark, BookmarkCheck, NotebookPen, Type, Sparkles, Volume2, Square,
-  Maximize, Minimize, ChevronLeft, ChevronRight, Network,
+  Maximize, Minimize, ChevronLeft, ChevronRight, ChevronDown, Network, Columns2, FileOutput,
 } from 'lucide-react'
 import { useLib } from '../App.jsx'
 import { loadFoliate, openBookRecord } from '../lib/foliate.js'
-import { toast } from '../lib/ui.jsx'
+import { toast, openMenu } from '../lib/ui.jsx'
+import { formatsOf, FORMAT_LABEL, pct as pctText } from '../library/model.js'
+import { convertBooks } from '../library/actions.js'
+import { pageMapOf, positionOf, goToPosition } from './pagemap.js'
+import ComparePane from './ComparePane.jsx'
 import { bookCSS, resolveTheme, colorOf, isAppDark } from './theme.js'
 import { Narrator, sentencesFromRange, splitSentences, itemsFrom } from './tts.js'
 import { applyOcrLayer, hasPdfText, usableText, ocrPageText } from './ocrLayer.js'
@@ -18,7 +22,7 @@ import MindMap from '../mindmap/MindMap.jsx'
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
 
-export default function Reader({ book: record, onClose }) {
+export default function Reader({ book: record, start, onClose }) {
   const lib = useLib()
   const rs = lib.settings.reader
   const stageRef = useRef()
@@ -54,6 +58,20 @@ export default function Reader({ book: record, onClose }) {
   // 打开书就开始，不用操作：先识别正在看的页，再从这里往后，最后整本书；
   // 识别好的页铺一层透明文字，可以像普通 PDF 一样选中、复制、高亮、做笔记、朗读、搜索
   const isPdf = record.format === 'pdf'
+
+  // ---------- 同一本书的其他格式：换着读、两栏对照 ----------
+  const siblings = formatsOf(lib.workOf(record.id) || record).filter(m => m.id !== record.id)
+  // 对照的另一边：读 EPUB 等时是原版 PDF，读 PDF 时是 EPUB
+  const counterpart = isPdf
+    ? siblings.find(m => m.format === 'epub') || siblings.find(m => !['pdf', 'cbz'].includes(m.format))
+    : siblings.find(m => m.format === 'pdf')
+  const [cmp, setCmp] = useState(false)
+  const [cmpWidth, setCmpWidthRaw] = useState(() => +localStorage.getItem('cmp-width') || 0.5)
+  const setCmpWidth = w => { setCmpWidthRaw(w); localStorage.setItem('cmp-width', String(w)) }
+  const pageMapRef = useRef(null) // 原书页码表（PDF 转出来的 EPUB 才有）
+  const here = () => positionOf(locRef.current, isPdf, pageMapRef.current)
+  const conv = lib.convOf(record.id) // 这本 PDF 正在转 EPUB
+
   const ocrRef = useRef({ pages: {} })
   const [ocr, setOcr] = useState(null) // { total, done, queued, running }
   const ocrBusy = !!ocr && (ocr.queued > 0 || ocr.running != null)
@@ -159,8 +177,14 @@ export default function Reader({ book: record, onClose }) {
       await view.open(book)
       setToc(book.toc || [])
       applyLayout()
-      await view.init({ lastLocation: record.location || null, showTextStart: !record.location })
-      if (!disposed) setReady(true)
+      pageMapRef.current = pageMapOf(book)
+      // 从另一种格式换过来：跳到那边读到的位置，而不是这种格式上次读到的地方
+      const jump = start && (start.page || start.fraction != null)
+      await view.init({ lastLocation: jump ? null : record.location || null, showTextStart: !jump && !record.location })
+      if (jump) await goToPosition(view, isPdf, pageMapRef.current, start)
+      if (disposed) return
+      setReady(true)
+      if (start?.compare) setCmp(true)
     })().catch(e => { console.error(e); setError(e.message || String(e)) })
     return () => {
       disposed = true
@@ -353,12 +377,14 @@ export default function Reader({ book: record, onClose }) {
     if (mod && e.key === 'j') { e.preventDefault(); setRight(r => r === 'ai' ? null : 'ai'); return }
     if (mod && e.key === 'd') { e.preventDefault(); setLeft(l => l === 'toc' ? null : 'toc'); return }
     if (mod && e.key === 'b') { e.preventDefault(); toggleBookmark(); return }
+    if (mod && e.key === '\\') { e.preventDefault(); if (counterpart) setCmp(v => !v); return }
     if (e.key === 'F11') { e.preventDefault(); toggleFull(); return }
     if (typing) return
     if (e.key === 'Escape') {
       if (popup) setPopup(null)
       else if (typeOpen) setTypeOpen(false)
       else if (right || left) { setRight(null); setLeft(null) }
+      else if (cmp) setCmp(false)
       else onClose()
       return
     }
@@ -421,6 +447,12 @@ export default function Reader({ book: record, onClose }) {
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
+  // 打开 / 关闭对照、拖动分隔条后页面大小变了，PDF 上的高亮要重画
+  useEffect(() => {
+    if (!isFixed || !ready) return
+    const t = setTimeout(redrawPdfHighlights, 450)
+    return () => clearTimeout(t)
+  }, [cmp, cmpWidth])
 
   // ---------- 标注操作 ----------
   const chapterLabel = () => locRef.current?.tocItem?.label || ''
@@ -665,6 +697,20 @@ export default function Reader({ book: record, onClose }) {
 
   const pct = loc ? Math.round((scrub ?? loc.fraction) * 1000) / 10 : 0
   const title = record.title
+  const mainPos = useMemo(() => positionOf(loc, isPdf, pageMapRef.current), [loc])
+  // 换一种格式接着读：跳到现在读到的位置
+  const switchTo = (m, pos = here(), extra) => lib.openBook(m.id, { ...pos, ...extra })
+  const formatMenu = e => {
+    const r = e.currentTarget.getBoundingClientRect()
+    openMenu({ clientX: r.left, clientY: r.bottom + 6 }, [
+      { header: '换一种格式接着读' },
+      { label: `${FORMAT_LABEL[record.format] || record.format}（正在读）`, check: true, disabled: true },
+      ...siblings.map(m => ({
+        label: `${FORMAT_LABEL[m.format] || m.format.toUpperCase()}${m.progress > 0 ? ` · 上次读到 ${pctText(m.progress)}` : ''}`,
+        onClick: () => switchTo(m),
+      })),
+    ])
+  }
 
   return (
     <div className={`reader ${full ? 'is-full' : ''}`} style={{ '--page-bg': theme.bg, '--page-fg': theme.fg }}>
@@ -676,6 +722,11 @@ export default function Reader({ book: record, onClose }) {
         </div>
         <div className="r-title">
           <span className="t">{title}</span>
+          {siblings.length > 0 && (
+            <button className="fmt-pill no-drag" title="这本书还有其他格式，点击换一种接着读" onClick={formatMenu}>
+              {FORMAT_LABEL[record.format] || record.format.toUpperCase()}<ChevronDown size={12} strokeWidth={2.2} />
+            </button>
+          )}
           {loc?.tocItem?.label && <span className="c">{loc.tocItem.label}</span>}
         </div>
         <div className="r-tools">
@@ -688,6 +739,13 @@ export default function Reader({ book: record, onClose }) {
             onContextMenu={e => { e.preventDefault(); lib.openSettings('tts') }}>
             {speaking ? <Square size={15} fill="currentColor" /> : <Volume2 size={17} strokeWidth={1.75} />}
           </button>
+          {counterpart && (
+            <button className={`icon-btn ${cmp ? 'on' : ''}`} title={`${isPdf ? '对照 EPUB' : '对照原文 PDF'}：两栏并排，翻页同步 (Ctrl+\\)`} onClick={() => setCmp(v => !v)}><Columns2 size={17} strokeWidth={1.75} /></button>
+          )}
+          {isPdf && !siblings.some(m => m.format === 'epub') && (
+            <button className={`icon-btn ${conv ? 'on' : ''}`} title={conv ? '正在转换为 EPUB，可以在书库的“格式转换”里看进度' : '转换为 EPUB：可调字体、可复制做笔记，转好后能和原文两栏对照'}
+              onClick={() => conv ? toast('正在转换，可以在书库左侧“格式转换”里看进度') : convertBooks(lib, [record])}><FileOutput size={17} strokeWidth={1.75} /></button>
+          )}
           <button className={`icon-btn ${mindOpen ? 'on' : ''}`} title="思维导图：人物、关系、概念" onClick={() => setMindOpen(true)}><Network size={17} strokeWidth={1.75} /></button>
           <button className="icon-btn" title="全屏 (F11)" onClick={toggleFull}>{full ? <Minimize size={17} strokeWidth={1.75} /> : <Maximize size={17} strokeWidth={1.75} />}</button>
           <button className={`ai-btn ${right === 'ai' ? 'on' : ''}`} title="AI 助手 (Ctrl+J)" onClick={() => setRight(r => r === 'ai' ? null : 'ai')}>
@@ -715,6 +773,13 @@ export default function Reader({ book: record, onClose }) {
           )}
           {typeOpen && <TypeSettings isFixed={isFixed} onClose={() => setTypeOpen(false)} />}
         </div>
+        {cmp && counterpart && (
+          <ComparePane key={counterpart.id} record={counterpart} position={mainPos} mainExact={isPdf || !!pageMapRef.current} rs={rs} appDark={appDark}
+            width={cmpWidth} setWidth={setCmpWidth}
+            onLocate={pos => goToPosition(viewRef.current, isPdf, pageMapRef.current, pos)}
+            onSwitch={pos => switchTo(counterpart, pos || here(), { compare: true })}
+            onClose={() => setCmp(false)} />
+        )}
         {right === 'search' && (
           <SearchPanel view={viewRef.current} book={bookRef.current} goTo={goTo} onClose={() => setRight(null)}
             ocrText={i => ocrPageText(ocrRef.current.pages?.[i])} />
@@ -733,13 +798,18 @@ export default function Reader({ book: record, onClose }) {
           onChange={e => setScrub(+e.target.value)}
           onPointerUp={() => { if (scrub != null) { viewRef.current?.goToFraction(scrub); setScrub(null) } }}
           onKeyUp={() => { if (scrub != null) { viewRef.current?.goToFraction(scrub); setScrub(null) } }} />
+        {conv && (
+          <span className="ocr-status tabular" title={conv.message}>
+            <span className="spinner" />转为 EPUB · {conv.status === 'running' ? `${Math.round(conv.percent || 0)}%` : conv.status === 'queued' ? '排队中' : '已暂停'}
+          </span>
+        )}
         {ocrBusy && (
           <span className="ocr-status tabular" title="扫描页在后台识别文字，识别好的页可以直接选中、复制">
             <span className="spinner" />识别文字 · 还剩 {ocr.queued + (ocr.running != null ? 1 : 0)} 页
           </span>
         )}
         <span className="r-pct tabular">
-          {isFixed && loc ? `${loc.index + 1} / ${loc.sectionTotal ?? '?'} 页 · ` : loc?.location ? `${loc.location.current + 1} / ${loc.location.total} · ` : ''}
+          {isFixed && loc ? `${loc.index + 1} / ${loc.sectionTotal ?? '?'} 页 · ` : mainPos?.page ? `原书第 ${mainPos.page} 页 · ` : loc?.location ? `${loc.location.current + 1} / ${loc.location.total} · ` : ''}
           {pct}%
         </span>
       </footer>
