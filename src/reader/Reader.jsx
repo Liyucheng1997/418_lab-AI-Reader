@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, List, Search, Bookmark, BookmarkCheck, NotebookPen, Type, Sparkles, Volume2, Square,
-  Maximize, Minimize, ChevronLeft, ChevronRight, ChevronDown, Network, Columns2, FileOutput,
+  Maximize, Minimize, ChevronLeft, ChevronRight, ChevronDown, Network, Columns2, FileOutput, Languages, FileText,
 } from 'lucide-react'
 import { useLib } from '../App.jsx'
 import { loadFoliate, openBookRecord } from '../lib/foliate.js'
@@ -10,6 +10,8 @@ import { formatsOf, FORMAT_LABEL, pct as pctText } from '../library/model.js'
 import { convertBooks } from '../library/actions.js'
 import { pageMapOf, positionOf, goToPosition } from './pagemap.js'
 import ComparePane from './ComparePane.jsx'
+import TranslatePane from './TranslatePane.jsx'
+import { visibleSegments, blockTextOf, clean } from './segments.js'
 import { bookCSS, resolveTheme, colorOf, isAppDark } from './theme.js'
 import { Narrator, sentencesFromRange, splitSentences, itemsFrom } from './tts.js'
 import { applyOcrLayer, hasPdfText, usableText, ocrPageText } from './ocrLayer.js'
@@ -65,7 +67,24 @@ export default function Reader({ book: record, start, onClose }) {
   const counterpart = isPdf
     ? siblings.find(m => m.format === 'epub') || siblings.find(m => !['pdf', 'cbz'].includes(m.format))
     : siblings.find(m => m.format === 'pdf')
-  const [cmp, setCmp] = useState(false)
+  // 对照栏：source = 并排打开另一种格式（原版 PDF）；translate = 这一页的 AI 译文 + 选中词句的讲解
+  const [cmp, setCmpRaw] = useState(null)
+  const cmpRef = useRef(null)
+  cmpRef.current = cmp
+  const setCmp = mode => { setCmpRaw(mode); if (mode) localStorage.setItem('cmp-mode', mode) }
+  const togglePane = mode => setCmp(cmpRef.current === mode ? null : mode)
+  const paneModes = [
+    counterpart && ['source', `${isPdf ? '对照' : '原文'} ${FORMAT_LABEL[counterpart.format] || ''}`, FileText],
+    ['translate', '翻译', Languages],
+  ].filter(Boolean)
+  const [autoLookup, setAutoLookupRaw] = useState(() => localStorage.getItem('tr-autolookup') !== '0') // 选中词句就在对照栏里讲解
+  const autoLookupRef = useRef(autoLookup)
+  autoLookupRef.current = autoLookup
+  const setAutoLookup = v => { setAutoLookupRaw(v); localStorage.setItem('tr-autolookup', v ? '1' : '0') }
+  const [lookup, setLookup] = useState(null) // { id, text, context, cfi, index }
+  const [hoverKey, setHoverKey] = useState(null)
+  const [segTick, setSegTick] = useState(0)
+  const hoverMap = useRef(new Map()) // 原文段落元素 → 译文段落的 key
   const [cmpWidth, setCmpWidthRaw] = useState(() => +localStorage.getItem('cmp-width') || 0.5)
   const setCmpWidth = w => { setCmpWidthRaw(w); localStorage.setItem('cmp-width', String(w)) }
   const pageMapRef = useRef(null) // 原书页码表（PDF 转出来的 EPUB 才有）
@@ -113,6 +132,7 @@ export default function Reader({ book: record, start, onClose }) {
     const off = window.api.onOcrProgress(({ bookId, index, page, error, stopped, ...st }) => {
       if (bookId !== record.id) return
       if (page) {
+        setSegTick(t => t + 1) // 翻译对照在等这一页的文字
         ocrRef.current.pages[index] = page
         for (const c of viewRef.current?.renderer.getContents?.() || []) if (c.index === index && c.doc) drawPdfHighlights(c.doc, c.index)
       }
@@ -184,7 +204,7 @@ export default function Reader({ book: record, start, onClose }) {
       if (jump) await goToPosition(view, isPdf, pageMapRef.current, start)
       if (disposed) return
       setReady(true)
-      if (start?.compare) setCmp(true)
+      if (start?.compare) setCmp(counterpart ? 'source' : 'translate')
     })().catch(e => { console.error(e); setError(e.message || String(e)) })
     return () => {
       disposed = true
@@ -269,6 +289,7 @@ export default function Reader({ book: record, start, onClose }) {
     doc.addEventListener('pointerup', () => setTimeout(() => checkSelection(doc, index), 20))
     doc.addEventListener('click', ev => onDocClick(ev, doc))
     doc.addEventListener('dblclick', ev => onDocDblClick(ev, doc))
+    doc.addEventListener('mouseover', onHoverBlock)
     doc.addEventListener('contextmenu', ev => { if (!doc.getSelection()?.isCollapsed) ev.preventDefault() })
     if (viewRef.current?.isFixedLayout) {
       tintPdfPage(doc)
@@ -307,6 +328,54 @@ export default function Reader({ book: record, start, onClose }) {
     let cfi = null
     try { cfi = viewRef.current.getCFI(index, range) } catch {}
     showPopupFor({ kind: 'select', range, text, cfi, index })
+    if (cmpRef.current === 'translate' && autoLookupRef.current && text.length <= 1200) requestLookup(text, range, cfi, index)
+  }
+
+  // ---------- 翻译对照 ----------
+  // 选中的词句交给对照栏翻译、讲解；上下文取它所在的那一段（PDF 的文字层是一行一行的，取整页）
+  const lookupAt = useRef('')
+  const requestLookup = (text, range, cfi, index) => {
+    if (lookupAt.current === text) return // 同一处选区（比如点了两次）不重复问
+    lookupAt.current = text
+    const doc = range?.startContainer?.ownerDocument
+    const context = viewRef.current?.isFixedLayout
+      ? clean([...(doc?.querySelectorAll('.textLayer') || [])].filter(x => x.style.display !== 'none').map(x => x.textContent).join(' ')).slice(0, 1500)
+      : blockTextOf(range)
+    setLookup({ id: uid(), text, context, cfi, index })
+  }
+  // 这一屏的段落：可重排的书按段落取；PDF 一页算一段（文字层，扫描页用 OCR 结果），顺便带上下一页提前译
+  const pdfPageText = async i => {
+    const pdf = bookRef.current?.pdf
+    if (!pdf || i < 0 || i >= pdf.numPages) return ''
+    try {
+      const tc = await (await pdf.getPage(i + 1)).getTextContent()
+      const t = tc.items.map(x => x.str + (x.hasEOL ? '\n' : '')).join('').trim()
+      if (usableText(t)) return t
+    } catch {}
+    return ocrPageText(ocrRef.current.pages?.[i]) || ''
+  }
+  const getSegments = async () => {
+    const view = viewRef.current
+    const l = locRef.current
+    hoverMap.current = new Map()
+    if (!view || !l) return { segs: [], ahead: [] }
+    if (!view.isFixedLayout) {
+      const res = visibleSegments(l.range)
+      for (const s of res.segs) if (s.el) hoverMap.current.set(s.el, s.text)
+      return res
+    }
+    const shown = (view.renderer.getContents?.() || []).map(c => c.index).filter(i => i != null).sort((a, b) => a - b)
+    const page = async (i, many) => { const text = await pdfPageText(i); return text ? { text, kind: 'page', label: many ? `第 ${i + 1} 页` : '' } : null }
+    const segs = (await Promise.all(shown.map(i => page(i, shown.length > 1)))).filter(Boolean)
+    const next = shown.length ? await page(shown.at(-1) + 1, false) : null
+    return { segs, ahead: next ? [next] : [] }
+  }
+  // 鼠标停在原文的某一段上：对照栏里对应的译文亮起来
+  const onHoverBlock = ev => {
+    if (cmpRef.current !== 'translate') return
+    let el = ev.target
+    while (el && !hoverMap.current.has(el)) el = el.parentElement
+    setHoverKey(el ? hoverMap.current.get(el) : null)
   }
 
   // 鼠标下面确实是文字时，返回对应的文本位置（点在页边空白处返回 null）
@@ -377,14 +446,20 @@ export default function Reader({ book: record, start, onClose }) {
     if (mod && e.key === 'j') { e.preventDefault(); setRight(r => r === 'ai' ? null : 'ai'); return }
     if (mod && e.key === 'd') { e.preventDefault(); setLeft(l => l === 'toc' ? null : 'toc'); return }
     if (mod && e.key === 'b') { e.preventDefault(); toggleBookmark(); return }
-    if (mod && e.key === '\\') { e.preventDefault(); if (counterpart) setCmp(v => !v); return }
+    if (mod && e.key === '\\') { // 开 / 关对照栏：回到上次用的功能
+      e.preventDefault()
+      const last = localStorage.getItem('cmp-mode')
+      setCmp(cmp ? null : paneModes.some(m => m[0] === last) ? last : paneModes[0][0])
+      return
+    }
+    if (mod && e.key === 't') { e.preventDefault(); togglePane('translate'); return }
     if (e.key === 'F11') { e.preventDefault(); toggleFull(); return }
     if (typing) return
     if (e.key === 'Escape') {
       if (popup) setPopup(null)
       else if (typeOpen) setTypeOpen(false)
       else if (right || left) { setRight(null); setLeft(null) }
-      else if (cmp) setCmp(false)
+      else if (cmp) setCmp(null)
       else onClose()
       return
     }
@@ -663,6 +738,12 @@ export default function Reader({ book: record, start, onClose }) {
 
   // ---------- AI 入口 ----------
   const askAI = (action, text, cfi, index) => {
+    if (cmpRef.current === 'translate') { // 翻译对照开着：就在对照栏里翻译、讲解，不另开 AI 助手
+      lookupAt.current = ''
+      requestLookup(text, popup?.range, cfi, index)
+      setPopup(null)
+      return
+    }
     setRight('ai')
     setAiRequest({ id: uid(), action, text, cfi, index })
     setPopup(null)
@@ -740,8 +821,9 @@ export default function Reader({ book: record, start, onClose }) {
             {speaking ? <Square size={15} fill="currentColor" /> : <Volume2 size={17} strokeWidth={1.75} />}
           </button>
           {counterpart && (
-            <button className={`icon-btn ${cmp ? 'on' : ''}`} title={`${isPdf ? '对照 EPUB' : '对照原文 PDF'}：两栏并排，翻页同步 (Ctrl+\\)`} onClick={() => setCmp(v => !v)}><Columns2 size={17} strokeWidth={1.75} /></button>
+            <button className={`icon-btn ${cmp === 'source' ? 'on' : ''}`} title={`${isPdf ? '对照 EPUB' : '对照原文 PDF'}：两栏并排，翻页同步 (Ctrl+\\)`} onClick={() => togglePane('source')}><Columns2 size={17} strokeWidth={1.75} /></button>
           )}
+          <button className={`icon-btn ${cmp === 'translate' ? 'on' : ''}`} title={`翻译对照：这一页译成${lib.settings.ai.targetLang}并排显示，选中词句直接讲解 (Ctrl+T)`} onClick={() => togglePane('translate')}><Languages size={17} strokeWidth={1.75} /></button>
           {isPdf && !siblings.some(m => m.format === 'epub') && (
             <button className={`icon-btn ${conv ? 'on' : ''}`} title={conv ? '正在转换为 EPUB，可以在书库的“格式转换”里看进度' : '转换为 EPUB：可调字体、可复制做笔记，转好后能和原文两栏对照'}
               onClick={() => conv ? toast('正在转换，可以在书库左侧“格式转换”里看进度') : convertBooks(lib, [record])}><FileOutput size={17} strokeWidth={1.75} /></button>
@@ -773,12 +855,19 @@ export default function Reader({ book: record, start, onClose }) {
           )}
           {typeOpen && <TypeSettings isFixed={isFixed} onClose={() => setTypeOpen(false)} />}
         </div>
-        {cmp && counterpart && (
+        {cmp === 'translate' && (
+          <TranslatePane record={record} getSegments={getSegments} locKey={`${loc?.cfi}|${loc?.index}|${segTick}`} hoverText={hoverKey}
+            lookup={lookup} autoLookup={autoLookup} setAutoLookup={setAutoLookup} onSaveNote={saveAINote}
+            modes={paneModes} setMode={setCmp} rs={rs} theme={theme} chapter={loc?.tocItem?.label}
+            width={cmpWidth} setWidth={setCmpWidth} onClose={() => setCmp(null)} />
+        )}
+        {cmp === 'source' && counterpart && (
           <ComparePane key={counterpart.id} record={counterpart} position={mainPos} mainExact={isPdf || !!pageMapRef.current} rs={rs} appDark={appDark}
+            modes={paneModes} setMode={setCmp}
             width={cmpWidth} setWidth={setCmpWidth}
             onLocate={pos => goToPosition(viewRef.current, isPdf, pageMapRef.current, pos)}
             onSwitch={pos => switchTo(counterpart, pos || here(), { compare: true })}
-            onClose={() => setCmp(false)} />
+            onClose={() => setCmp(null)} />
         )}
         {right === 'search' && (
           <SearchPanel view={viewRef.current} book={bookRef.current} goTo={goTo} onClose={() => setRight(null)}

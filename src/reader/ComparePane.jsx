@@ -3,12 +3,13 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, X, Link2, Unlink2, LocateFixed, Maximize, ArrowLeftRight } from 'lucide-react'
 import { loadFoliate, openBookRecord } from '../lib/foliate.js'
 import { FORMAT_LABEL } from '../library/model.js'
+import { PaneTabs, usePaneResize } from './paneShared.jsx'
 import { bookCSS, resolveTheme } from './theme.js'
 import { pageMapOf, positionOf, goToPosition } from './pagemap.js'
 
 const keyOf = pos => !pos ? '' : pos.page ? 'p' + pos.page : 'f' + (pos.fraction || 0).toFixed(4)
 
-export default function ComparePane({ record, position, mainExact, onLocate, onSwitch, onClose, rs, appDark, width, setWidth }) {
+export default function ComparePane({ record, position, mainExact, onLocate, onSwitch, onClose, modes, setMode, rs, appDark, width, setWidth }) {
   const stageRef = useRef()
   const paneRef = useRef()
   const viewRef = useRef()
@@ -18,7 +19,7 @@ export default function ComparePane({ record, position, mainExact, onLocate, onS
   const [loc, setLoc] = useState(null)
   const [follow, setFollow] = useState(true)
   const [zoom, setZoom] = useState('fit-page')
-  const [dragging, setDragging] = useState(false)
+  const { divider, shield } = usePaneResize(paneRef, setWidth)
   const isPdf = record.format === 'pdf'
   const isFixed = isPdf || record.format === 'cbz'
   const theme = resolveTheme(rs.bg, appDark)
@@ -114,32 +115,16 @@ export default function ComparePane({ record, position, mainExact, onLocate, onS
     else if (['ArrowRight', 'PageDown', 'ArrowDown', ' '].includes(e.key)) { e.preventDefault(); e.stopPropagation(); viewRef.current?.next() }
   }
 
-  // ---------- 拖动分隔条调宽度 ----------
-  const startDrag = e => {
-    e.preventDefault()
-    const body = paneRef.current.parentElement.getBoundingClientRect()
-    const right = paneRef.current.getBoundingClientRect().right
-    setDragging(true)
-    const move = ev => setWidth(Math.max(0.25, Math.min(0.7, (right - ev.clientX) / body.width)))
-    const up = () => {
-      setDragging(false)
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
-  }
-
   const fmt = FORMAT_LABEL[record.format] || record.format.toUpperCase()
   const here = loc && (isPdf ? `${loc.index + 1} / ${loc.total ?? '?'} 页` : `${Math.round(loc.fraction * 1000) / 10}%`)
   const exact = isPdf ? mainExact : !!mapRef.current // 能按原书页码精确对上，还是只能按进度大致对齐
 
   return (
     <div className="cmp-pane" ref={paneRef} style={{ flexBasis: `${width * 100}%` }}>
-      <div className="cmp-divider" title="拖动调整宽度" onPointerDown={startDrag} onDoubleClick={() => setWidth(0.5)} />
+      {divider}
       <div className="cmp-card">
       <div className="cmp-head">
-        <span className="cmp-title">{isPdf ? '原文' : '对照'}<span className="fmt-tag">{fmt}</span></span>
+        <PaneTabs modes={modes} mode="source" setMode={setMode} />
         {ready && !exact && <span className="cmp-hint" title="这本 EPUB 里没有原书页码标记（不是用“转换为 EPUB”生成的），只能按阅读进度的比例大致对齐，再手动翻页微调">按进度大致对齐</span>}
         <span className="grow" />
         <button className="icon-btn mini" title="上一页" onClick={() => turn(-1)}><ChevronLeft size={16} /></button>
@@ -162,7 +147,7 @@ export default function ComparePane({ record, position, mainExact, onLocate, onS
         {error && <div className="r-loading err">无法打开：{error}</div>}
       </div>
       </div>
-      {dragging && <div className="cmp-shield" />}
+      {shield}
     </div>
   )
 }

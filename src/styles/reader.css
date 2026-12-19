@@ -213,3 +213,34 @@
 .cmp-page { min-width: 74px; text-align: center; font-size: 12px; color: var(--text-2); }
 .cmp-stage { flex: 1; border-radius: 0; box-shadow: none; }
 .cmp-shield { position: fixed; inset: 0; z-index: 999; cursor: col-resize; }
+
+/* ---------- 对照栏：翻译 ---------- */
+.cmp-tabs { margin-left: -6px; }
+.cmp-title svg, .cmp-tabs svg { flex-shrink: 0; }
+.tr-card { background: var(--page-bg); color: var(--page-fg); transition: background 0.25s; }
+.tr-card .cmp-head { background: var(--panel); color: var(--text); }
+.tr-busy { display: inline-flex; align-items: center; gap: 6px; margin-right: 4px; font-size: 12px; color: var(--text-3); }
+.tr-busy .spinner { width: 11px; height: 11px; border-width: 1.5px; }
+.tr-body { flex: 1; min-height: 0; overflow: auto; padding: 22px 32px 48px; font-size: var(--tr-size); line-height: var(--tr-lh); user-select: text; }
+.tr-text { max-width: 720px; margin: 0 auto; }
+.tr-seg { margin: 0 -10px; padding: 1px 10px; border-radius: 8px; transition: background 0.15s; }
+.tr-seg p { margin: var(--tr-gap) 0; text-align: justify; }
+.tr-seg.h p { font-size: 1.16em; font-weight: 600; line-height: 1.45; text-align: left; margin: 1.1em 0 0.5em; }
+.tr-seg:hover, .tr-seg.hot { background: rgba(10, 132, 255, 0.1); }
+.tr-seg.plain { margin-top: var(--tr-gap); margin-bottom: var(--tr-gap); opacity: 0.5; }
+.tr-seg.live p:last-child::after { content: ''; display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -0.15em; background: var(--primary); animation: blink 1s infinite; }
+.tr-seg.wait { padding: 0.35em 10px; }
+.tr-seg.wait i { display: block; height: 0.72em; margin: 0.62em 0; border-radius: 6px; background: currentColor; opacity: 0.09; animation: trPulse 1.4s ease-in-out infinite; }
+.tr-seg.wait i:last-child { width: var(--w); animation-delay: 0.2s; }
+@keyframes trPulse { 50% { opacity: 0.04; } }
+.tr-page { margin-top: 0.8em; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; opacity: 0.45; }
+.tr-empty { padding: 56px 20px; text-align: center; font-size: 13px; line-height: 1.9; opacity: 0.6; }
+.tr-empty .btn { opacity: 1; }
+.tr-error { margin: 14px 0; padding: 10px 12px; border-radius: 10px; background: var(--danger-bg); color: var(--danger); font-size: 12.5px; line-height: 1.6; display: flex; align-items: center; gap: 10px; }
+.tr-error .btn { margin-left: auto; flex-shrink: 0; }
+.tr-lookup { max-width: 740px; margin: 0 auto 18px; padding: 12px 14px 8px; border-radius: 14px; background: var(--panel); color: var(--text); border: 1px solid var(--line); box-shadow: var(--shadow-card); font-size: 13.5px; line-height: 1.65; animation: riseIn 0.25s var(--ease-out); }
+.tr-lookup-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 12px; color: var(--text-3); }
+.tr-lookup-head .q { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--primary); font-weight: 500; }
+.tr-lookup-head .n { font-size: 11px; }
+.tr-lookup .msg-actions { margin-top: 6px; }
+.tr-lookup .msg-actions { opacity: 1; }

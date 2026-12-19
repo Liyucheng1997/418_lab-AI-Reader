@@ -180,6 +180,8 @@ async function streamSubscription(cfg, { system, messages }, onDelta, signal) {
 
 // 优先走 Claude 订阅；订阅不可用（没装、没登录、额度用完）且还没输出任何内容时，按设置改用 API Key
 async function streamChat(cfg, payload, onDelta, signal) {
+  // 个别功能（如翻译对照）可以指定订阅用的模型：逐页翻译用快一点的模型，不必跟对话用同一个
+  if (payload.subModel) cfg = { ...cfg, subModel: payload.subModel }
   if (cfg.useSubscription) {
     let got = false
     try { return await streamSubscription(cfg, payload, t => { got = true; onDelta(t) }, signal) }

@@ -397,6 +397,8 @@ function setupIpc() {
   h('chat:set', (bookId, messages) => { store.setChat(bookId, messages); return true })
   h('mindmap:get', bookId => store.getMindMap(bookId))
   h('mindmap:set', (bookId, doc) => { store.setMindMap(bookId, doc); return true })
+  h('trans:get', bookId => store.getTranslations(bookId))
+  h('trans:add', (bookId, entries) => { store.addTranslations(bookId, entries); return true })
 
   h('settings:set', patch => {
     store.data.settings = mergeDeep(store.data.settings, patch)

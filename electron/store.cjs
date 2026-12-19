@@ -42,6 +42,7 @@ const DEFAULT_SETTINGS = {
     useSubscription: true, // 优先用本机 Claude Code 登录的 claude.ai 订阅，不消耗 API 额度
     subModel: '', // 订阅用的模型：留空跟随 Claude Code 默认，或 opus / sonnet / haiku
     subFallback: true, // 订阅不可用或额度用完时改用 API Key
+    translateModel: 'sonnet', // 翻译对照用的订阅模型：留空跟随上面的 subModel，或 haiku / sonnet / opus
   },
   // PDF 转 EPUB：用本机“PDF 电子书转换”项目的引擎（MinerU OCR + Claude 校对）
   convert: {
@@ -60,6 +61,8 @@ class Store {
     this.file = path.join(dir, 'library.json')
     this.chatDir = path.join(dir, 'chats')
     this.mindDir = path.join(dir, 'mindmaps') // 思维导图：每本书一个 JSON
+    this.transDir = path.join(dir, 'translations') // 翻译对照的译文缓存：每本书一个 JSON（段落指纹 → 译文）
+    fs.mkdirSync(this.transDir, { recursive: true })
     fs.mkdirSync(this.chatDir, { recursive: true })
     fs.mkdirSync(this.mindDir, { recursive: true })
     // linkedRoots：关联文件夹（OneDrive 等，只建索引不复制）；linkedExcluded：从书库移除的关联图书，重新扫描时跳过
@@ -90,6 +93,17 @@ class Store {
   deleteChat(bookId) {
     fs.rmSync(path.join(this.chatDir, bookId + '.json'), { force: true })
     fs.rmSync(path.join(this.mindDir, bookId + '.json'), { force: true })
+    fs.rmSync(path.join(this.transDir, bookId + '.json'), { force: true })
+  }
+  getTranslations(bookId) {
+    try { return JSON.parse(fs.readFileSync(path.join(this.transDir, bookId + '.json'), 'utf8')) } catch { return {} }
+  }
+  // entries：{ 段落指纹: 译文 }，并入这本书已有的缓存；传 null 清空
+  addTranslations(bookId, entries) {
+    const file = path.join(this.transDir, bookId + '.json')
+    if (!entries) return fs.rmSync(file, { force: true })
+    fs.writeFileSync(file + '.tmp', JSON.stringify({ ...this.getTranslations(bookId), ...entries }))
+    fs.renameSync(file + '.tmp', file)
   }
   getMindMap(bookId) {
     try { return JSON.parse(fs.readFileSync(path.join(this.mindDir, bookId + '.json'), 'utf8')) } catch { return null }

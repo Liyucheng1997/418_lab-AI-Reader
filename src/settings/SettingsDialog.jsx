@@ -386,6 +386,18 @@ function AI() {
           </div>
         </div>
         <div className="set-row">
+          <span className="k">翻译对照</span>
+          <div className="v">
+            <select className="input" value={cfg.translateModel || ''} onChange={e => set({ translateModel: e.target.value })} disabled={!cfg.useSubscription}>
+              <option value="">和对话用同一个模型</option>
+              <option value="haiku">Haiku（最快）</option>
+              <option value="sonnet">Sonnet（推荐）</option>
+              <option value="opus">Opus（最讲究，较慢）</option>
+            </select>
+            <span className="hint">逐页翻译用的订阅模型</span>
+          </div>
+        </div>
+        <div className="set-row">
           <span className="k">上下文长度</span>
           <div className="v">
             <input type="range" min={4000} max={60000} step={2000} value={cfg.contextChars}

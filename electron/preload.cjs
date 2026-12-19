@@ -44,6 +44,8 @@ contextBridge.exposeInMainWorld('api', {
   setChat: (bookId, messages) => invoke('chat:set', bookId, messages),
   getMindMap: bookId => invoke('mindmap:get', bookId),
   setMindMap: (bookId, doc) => invoke('mindmap:set', bookId, doc),
+  getTranslations: bookId => invoke('trans:get', bookId),
+  addTranslations: (bookId, entries) => invoke('trans:add', bookId, entries),
 
   setSettings: patch => invoke('settings:set', patch),
   setOverlay: dark => invoke('win:overlay', dark),
