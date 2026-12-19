@@ -1,6 +1,7 @@
 // 发布新版本到 GitHub Releases，已安装的客户端会自动检测并更新
 //   npm run release            发布 package.json 里的当前版本
 //   npm run release -- patch   先升版本号（patch | minor | major | 1.2.3），再发布
+// 打包好后先静默更新本机已安装的版本，再推送、上传
 // 需要已登录的 gh（gh auth login）；安装包较大，用 gh 上传比 electron-builder 自带的上传稳定
 import { execSync } from 'child_process'
 import { readFileSync, writeFileSync } from 'fs'
@@ -23,6 +24,12 @@ if (!out(`git tag -l ${tag}`)) run(`git tag ${tag}`)
 console.log(`\n▶ 打包 ${tag}`)
 run('npx vite build')
 run('npx electron-builder --win --x64 --publish never')
+
+// 先把本机装的更新掉（几十秒），再慢慢上传 GitHub，不用干等
+console.log(`\n▶ 更新本地安装的 ${productName}`)
+try {
+  run(`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-local.ps1 -Setup "release/AI-Reader-Setup-${version}.exe" -Version ${version}`)
+} catch { console.error('⚠ 本地更新失败，继续发布到 GitHub（可稍后手动运行 scripts/install-local.ps1）') }
 
 console.log(`\n▶ 推送代码和 ${tag}`)
 run('git push origin HEAD')
