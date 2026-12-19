@@ -159,11 +159,12 @@ export function highlightRange(range) {
 //   follow(range) → 正在读的句子不在屏幕上时翻过去，可省略
 // 可重排的书按“章”连续朗读、页面跟着高亮走，翻页不停顿；PDF 按页朗读
 export class Narrator {
-  constructor({ source, onState, getSettings, onNotice }) {
+  constructor({ source, onState, getSettings, onNotice, getMeta }) {
     this.source = source
     this.onState = onState
     this.getSettings = getSettings
     this.onNotice = onNotice || (() => {})
+    this.getMeta = getMeta || (() => ({}))
     this.playing = false
     this.token = 0
     this.audio = null
@@ -172,9 +173,23 @@ export class Narrator {
 
   get cfg() { return this.getSettings() }
 
-  highlight(range) {
+  highlight(part) {
+    const range = part?.range
     highlightRange(range)
+    this.announce(part?.text)
     if (range) try { this.source.follow?.(range) } catch {}
+  }
+
+  // 告诉系统「正在播放」：书名、章节，正在读的这句放在「专辑」一栏（AI Bot 的灵动岛拿它当字幕）
+  announce(text) {
+    const ms = navigator.mediaSession
+    if (!ms || typeof MediaMetadata === 'undefined') return
+    const line = String(text || '').replace(/\s+/g, ' ').trim()
+    if (!line) return
+    try {
+      const { title, chapter, author } = this.getMeta() || {}
+      ms.metadata = new MediaMetadata({ title: title || 'AI Reader', artist: chapter || author || '', album: line })
+    } catch {}
   }
 
   async start(from = null) {
@@ -262,7 +277,7 @@ export class Narrator {
       fetchSeg(i + 1)
       fetchSeg(i + 2)
       if (i >= segs.length - 2) nearEnd?.()
-      this.highlight(segs[i].parts[0].range) // 合成等待时先标出要读的句子
+      this.highlight(segs[i].parts[0]) // 合成等待时先标出要读的句子
       const data = await jobs[i]
       if (!alive()) return
       await this.playAudio(data, segs[i].parts)
@@ -283,7 +298,10 @@ export class Narrator {
         const frac = audio.duration ? audio.currentTime / audio.duration : 0
         let acc = 0, idx = parts.length - 1
         for (let k = 0; k < parts.length; k++) { acc += parts[k].text.length; if (frac < acc / total) { idx = k; break } }
-        if (idx !== shown && parts[idx].range !== parts[shown]?.range) this.highlight(parts[idx].range)
+        if (idx !== shown) {
+          if (parts[idx].range !== parts[shown]?.range) this.highlight(parts[idx])
+          else this.announce(parts[idx].text)
+        }
         shown = idx
       }
       let finished = false
@@ -305,7 +323,7 @@ export class Narrator {
 
   speakSystem(seg) {
     return new Promise(resolve => {
-      this.highlight(seg.parts[0].range)
+      this.highlight(seg.parts[0])
       const u = new SpeechSynthesisUtterance(seg.text)
       u.rate = this.cfg.rate || 1
       const lang = /[一-龥]/.test(seg.text) ? 'zh' : 'en'
@@ -335,6 +353,7 @@ export class Narrator {
   stop() {
     this.playing = false
     this.stopPlayback()
+    try { if (navigator.mediaSession) navigator.mediaSession.metadata = null } catch {}
     this.onState(false)
   }
 }

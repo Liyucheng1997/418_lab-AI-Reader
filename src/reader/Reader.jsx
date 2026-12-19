@@ -735,6 +735,7 @@ export default function Reader({ book: record, start, onClose }) {
         onState: setSpeaking,
         getSettings: () => ttsRef.current,
         onNotice: (msg, type) => toast(msg, type),
+        getMeta: () => ({ title: record.title, author: record.author, chapter: chapterLabel() }),
       })
     }
     return narrator.current
