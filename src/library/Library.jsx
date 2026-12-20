@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Search, LayoutGrid, List, Plus, ChevronDown, FolderInput, Download, Folder, ChevronRight,
-  BookOpen, Heart, Check, X, FolderPlus, Trash2, Library as LibIcon, Cloud, HardDrive, FolderSync, FileOutput, Columns2, Network,
+  BookOpen, Heart, Check, X, FolderPlus, Trash2, Library as LibIcon, Cloud, HardDrive, FolderSync, FileOutput, Columns2, Network, Sparkles,
 } from 'lucide-react'
 import { useLib } from '../App.jsx'
 import { openMenu, Modal } from '../lib/ui.jsx'
@@ -9,6 +9,7 @@ import { coverURL } from '../lib/foliate.js'
 import Sidebar from './Sidebar.jsx'
 import Discover from './Discover.jsx'
 import Conversions from './Conversions.jsx'
+import LibraryAssistant from './LibraryAssistant.jsx'
 import {
   filterBooks, sortBooks, folderPath, childrenOf, countIn, formatLabel, formatsOf, formatDate, pct,
 } from './model.js'
@@ -32,7 +33,11 @@ export default function Library() {
   const [anchor, setAnchor] = useState(null)
   const [fileDrop, setFileDrop] = useState(false)
   const [editing, setEditing] = useState(null)
+  const [aiOpen, setAiOpenRaw] = useState(() => localStorage.getItem('lib-ai-open') === '1')
+  const [aiRequest, setAiRequest] = useState(null) // 右键“问 AI”：{ id, kind, works }
   const searchRef = useRef()
+  const setAiOpen = v => { setAiOpenRaw(v); localStorage.setItem('lib-ai-open', v ? '1' : '0') }
+  const askAI = (kind, works) => { setAiOpen(true); setAiRequest({ id: Math.random(), kind, works }) }
 
   const setView = v => { setViewRaw(v); setSel([]); sessionStorage.setItem('lib-view', JSON.stringify(v)) }
   useEffect(() => {
@@ -74,7 +79,16 @@ export default function Library() {
   const onBookContext = (e, book) => {
     const targets = sel.includes(book.id) ? selBooks : [book]
     if (!sel.includes(book.id)) setSel([])
-    openMenu(e, bookMenu(lib, targets, view, { onEdit: setEditing, clearSel: () => setSel([]) }))
+    openMenu(e, bookMenu(lib, targets, view, { onEdit: setEditing, clearSel: () => setSel([]), onAsk: askAI }))
+  }
+  // 从 AI 回答里点书名“在书库中定位”：打开它所在的文件夹并选中
+  const locate = work => {
+    setQuery('')
+    const f = work.folders.find(id => folders.some(x => x.id === id))
+    setView(f ? { type: 'folder', value: f } : { type: 'all' })
+    setSel([work.id])
+    setAnchor(work.id)
+    setTimeout(() => document.querySelector(`[data-book="${CSS.escape(work.id)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 80)
   }
   const onBookDragStart = (e, book) => startBookDrag(e, sel.includes(book.id) ? sel : [book.id])
 
@@ -137,7 +151,13 @@ export default function Library() {
           </label>
           <span className="grow" />
           {lib.parsing > 0 && <span className="parse-tip"><span className="spinner" />正在读取封面…</span>}
+          <button className={`ai-btn no-drag ${aiOpen ? 'on' : ''}`} title="书库 AI 助手：介绍、比较版本、找相似的书、整理书库" onClick={() => setAiOpen(!aiOpen)}>
+            <Sparkles size={14} strokeWidth={2.2} />AI 助手
+          </button>
         </div>
+
+        <div className="lib-row">
+        <div className="lib-col">
 
         {view.type === 'discover' ? <Discover /> : view.type === 'convert' ? <Conversions /> : <>
         <div className="lib-head">
@@ -218,6 +238,13 @@ export default function Library() {
           </div>
         )}
         </>}
+        </div>
+        {aiOpen && (
+          <LibraryAssistant view={view} title={title} list={list} selected={selBooks}
+            request={aiRequest} onRequestHandled={() => setAiRequest(null)}
+            locate={locate} openFolder={id => setView({ type: 'folder', value: id })} onClose={() => setAiOpen(false)} />
+        )}
+        </div>
         {fileDrop && (
           <div className="drop-overlay"><Download size={30} />松开即可导入{title && view.type === 'folder' ? `到“${title}”` : ''}</div>
         )}
@@ -315,7 +342,7 @@ function BookCard({ book, selected, index, ...handlers }) {
   const lib = useLib()
   const conv = formatsOf(book).map(m => lib.convOf(m.id)).find(Boolean)
   return (
-    <div className={`book-card ${selected ? 'selected' : ''}`} draggable onDragEnd={endDrag}
+    <div className={`book-card ${selected ? 'selected' : ''}`} data-book={book.id} draggable onDragEnd={endDrag}
       style={{ animationDelay: Math.min(index, 24) * 18 + 'ms' }} {...handlers}>
       <div className="cover">
         <Cover book={book} />
@@ -357,7 +384,7 @@ function BookList({ list, sel, onClick, onContextMenu, onDragStart, sort, setSor
         <H k="added">添加时间</H>
       </div>
       {list.map(b => (
-        <div key={b.id} className={`list-row ${sel.includes(b.id) ? 'selected' : ''}`} draggable
+        <div key={b.id} className={`list-row ${sel.includes(b.id) ? 'selected' : ''}`} data-book={b.id} draggable
           onDragStart={e => onDragStart(e, b)} onDragEnd={endDrag}
           onClick={e => onClick(e, b)} onContextMenu={e => onContextMenu(e, b)}>
           <div className="mini-cover"><Cover book={b} mini /></div>

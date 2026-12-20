@@ -286,3 +286,37 @@
 .menu-swatch.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--text-2); }
 .menu-item:hover .menu-swatch.on { box-shadow: 0 0 0 2px var(--primary), 0 0 0 3.5px #fff; }
 .menu-item:hover .menu-swatch.none { border-color: #fff; }
+
+/* 书库 AI 助手：内容区和右侧面板并排，顶栏仍然通栏 */
+.lib-row { flex: 1; min-height: 0; display: flex; }
+.lib-col { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.topbar .ai-btn { margin-left: 4px; }
+.r-panel.lib-ai { margin: 0 12px 12px 0; }
+.lib-ai .composer-ctx { font-size: 11.5px; color: var(--text-3); margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-ai .ai-welcome .muted { margin-bottom: 2px; }
+.book-ref, .folder-ref { color: var(--primary); cursor: pointer; text-decoration: none; border-radius: 4px; transition: background 0.15s; }
+.book-ref:hover, .folder-ref:hover { background: var(--primary-soft); }
+.tool-steps { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.tool-step { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 9px; border-radius: 99px; background: var(--fill); color: var(--text-3); font-size: 11.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-step.running { color: var(--primary); background: var(--primary-soft); }
+.tool-step .spin { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.act-card { margin-top: 10px; background: var(--panel-2); border-radius: 12px; padding: 10px 10px 8px; }
+.act-head { font-size: 12px; font-weight: 600; color: var(--text-2); margin: 0 2px 6px; }
+.act-list { display: flex; flex-direction: column; gap: 2px; max-height: 280px; overflow: auto; }
+.act-item { display: flex; align-items: flex-start; gap: 7px; padding: 5px 4px; border-radius: 8px; font-size: 12.5px; line-height: 1.5; cursor: pointer; }
+.act-item:hover { background: var(--fill); }
+.act-item input { margin: 3px 0 0; accent-color: var(--primary); flex-shrink: 0; }
+.act-item .ico { flex-shrink: 0; margin-top: 3px; color: var(--text-3); }
+.act-item.danger .ico, .act-item.danger .t { color: var(--danger, #ff3b30); }
+.act-item.off .t { color: var(--text-3); }
+.act-dot { width: 13px; flex-shrink: 0; display: flex; justify-content: center; margin-top: 3px; color: var(--primary); }
+.act-card.done .act-item, .act-card.dismissed .act-item { cursor: default; }
+.act-card.dismissed { opacity: 0.6; }
+.act-fail { font-size: 12px; color: var(--text-2); background: var(--danger-bg); border-radius: 8px; padding: 6px 8px; margin-top: 6px; white-space: pre-wrap; }
+.act-btns { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.act-btns .spinner { width: 12px; height: 12px; border-width: 2px; margin-right: 4px; }
+/* 助手面板打开后内容区变窄：按内容区宽度（而不是窗口宽度）收起“最近在读” */
+.lib-col { container-type: inline-size; }
+@container (max-width: 1000px) { .lib-col .now-rest { display: none; } }
+@container (max-width: 560px) { .lib-col .lib-head { flex-direction: column; align-items: stretch; } .lib-col .now-cover { width: 96px; } .lib-col .now { gap: 20px; padding: 20px; } }

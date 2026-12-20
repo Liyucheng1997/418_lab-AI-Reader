@@ -2,7 +2,7 @@
 import {
   FolderPlus, Pencil, Trash2, Download, FolderInput, BookOpen, FolderMinus,
   FolderOpen, Info, CheckCircle2, Circle, BookMarked, Folder, FolderSync, RefreshCw, Unlink,
-  CloudDownload, CloudOff, ImageDown, Network, FileOutput, Combine, Split, Columns2, Files, Heart, HeartOff, Palette,
+  CloudDownload, CloudOff, ImageDown, Network, FileOutput, Combine, Split, Columns2, Files, Heart, HeartOff, Palette, Sparkles,
 } from 'lucide-react'
 import { createElement } from 'react'
 import { childrenOf, formatsOf, FORMAT_LABEL, pct } from './model.js'
@@ -291,7 +291,13 @@ export const purgeBooks = guard(async (lib, ids, onDone) => {
   else toast(count > 1 ? `已彻底删除 ${count} 本书` : '已彻底删除')
 })
 
-export function bookMenu(lib, books, view, { onEdit, clearSel }) {
+// 右键“问 AI”：交给书库助手（选一本和选几本时能做的事不一样）
+const ASK = {
+  one: [['intro', '简介这本书'], ['concepts', '核心概念与阅读难度'], ['versions', '不同版本的区别'], ['similar', '找相似的书']],
+  many: [['compare', '比较这几本书'], ['organize', '整理归类'], ['order', '建议阅读顺序']],
+}
+
+export function bookMenu(lib, books, view, { onEdit, clearSel, onAsk }) {
   const ids = memberIds(lib, books.map(b => b.id))
   const one = books.length === 1 ? books[0] : null
   const fmts = one ? formatsOf(one) : []
@@ -314,6 +320,10 @@ export function bookMenu(lib, books, view, { onEdit, clearSel }) {
     },
     pdf && text && { label: '对照原文阅读（两栏）', icon: Columns2, onClick: () => lib.openBook(text.id, { compare: true }) },
     one && { label: '思维导图（人物、概念）', icon: Network, onClick: () => lib.openMindMap(one.id) },
+    onAsk && {
+      label: '问 AI', icon: Sparkles,
+      children: (one ? ASK.one : ASK.many).map(([k, label]) => ({ label, onClick: () => onAsk(k, books) })),
+    },
     one && { sep: true },
     toConvert.length > 0 && {
       label: toConvert.length > 1 ? `转换为 EPUB（${toConvert.length} 本 PDF）` : one && fmts.some(m => m.format === 'epub') ? '重新转换为 EPUB' : '转换为 EPUB（可调字体、可复制）',
