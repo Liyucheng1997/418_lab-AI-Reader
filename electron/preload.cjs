@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('api', {
   addToFolder: (ids, folderId) => invoke('books:add-to-folder', ids, folderId),
   removeFromFolder: (ids, folderId) => invoke('books:remove-from-folder', ids, folderId),
   deleteBooks: ids => invoke('books:delete', ids),
+  purgeBooks: ids => invoke('books:purge', ids),
   saveCover: (id, bytes) => invoke('books:save-cover', id, bytes),
   revealBook: id => invoke('books:reveal', id),
   getBook: id => invoke('books:get', id),

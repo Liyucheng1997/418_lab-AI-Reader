@@ -4,7 +4,7 @@ const { cleanTitle, similar } = require('./covers.cjs')
 const DAY = 864e5
 
 // ---------- 阅读画像 ----------
-// 读完、读得多、收藏、做过标注、最近读过的书权重高；翻了开头就放下很久的书单独列出来，当作“不太对胃口”的信号
+// 读完、读得多、在心愿清单里、做过标注、最近读过的书权重高；翻了开头就放下很久的书单独列出来，当作“不太对胃口”的信号
 function buildProfile(books, annotations, now = Date.now()) {
   const rows = []
   for (const b of books) {
@@ -14,16 +14,17 @@ function buildProfile(books, annotations, now = Date.now()) {
     let score = 0
     if (b.status === 'finished') score += 3
     score += progress * 2
-    if (b.favorite) score += 2
+    const wish = b.status === 'wishlist'
+    if (wish) score += 2
     score += Math.min(anns.length, 20) * 0.15
     if (b.lastReadAt) score += 0.5 + 1.5 * Math.exp(-days / 60)
     if (!score) continue
-    const dropped = b.status !== 'finished' && !b.favorite && b.lastReadAt && progress < 0.08 && days > 30 && !anns.length
+    const dropped = b.status !== 'finished' && !wish && b.lastReadAt && progress < 0.08 && days > 30 && !anns.length
     const title = cleanTitle(b.title) || cleanTitle(b.fileName) || b.title
     rows.push({
       id: b.id, title, author: (b.author || '').trim(), score, dropped,
-      state: b.status === 'finished' ? '读完' : progress >= 0.05 ? `读到 ${Math.round(progress * 100)}%` : '翻过开头',
-      favorite: !!b.favorite,
+      state: b.status === 'finished' ? '读完' : wish && progress < 0.05 ? '想读' : progress >= 0.05 ? `读到 ${Math.round(progress * 100)}%` : '翻过开头',
+      wish,
       notes: anns.length,
       quotes: anns.map(a => String(a.text || '').replace(/\s+/g, ' ').trim()).filter(t => t.length >= 6).slice(-2).map(t => t.slice(0, 50)),
     })
@@ -42,10 +43,10 @@ function buildProfile(books, annotations, now = Date.now()) {
 }
 
 function profileText(p) {
-  const line = r => `《${r.title}》${r.author ? ' ' + r.author : ''}（${[r.state, r.favorite && '收藏', r.notes && `${r.notes} 条标注`].filter(Boolean).join('，')}）`
+  const line = r => `《${r.title}》${r.author ? ' ' + r.author : ''}（${[r.state, r.wish && '在心愿清单里', r.notes && `${r.notes} 条标注`].filter(Boolean).join('，')}）`
     + (r.quotes?.length ? ` 划线：${r.quotes.map(q => `“${q}”`).join(' ')}` : '')
   const parts = []
-  if (p.liked.length) parts.push('按兴趣从高到低，我读过/在读/收藏的书：\n' + p.liked.map((r, i) => `${i + 1}. ${line(r)}`).join('\n'))
+  if (p.liked.length) parts.push('按兴趣从高到低，我读过/在读/想读（心愿清单）的书：\n' + p.liked.map((r, i) => `${i + 1}. ${line(r)}`).join('\n'))
   if (p.dropped.length) parts.push('翻了开头就放下很久的书（可能不太对胃口）：\n' + p.dropped.map(r => `- 《${r.title}》${r.author ? ' ' + r.author : ''}`).join('\n'))
   if (p.shelf.length) parts.push('我还没开始读，但书库里有这些书（能看出大致兴趣）：\n' + p.shelf.map(r => `- 《${r.title}》${r.author ? ' ' + r.author : ''}`).join('\n'))
   return parts.join('\n\n')
@@ -149,7 +150,7 @@ function inLibrary(item, books) {
 }
 
 // ---------- 从书库里挑：本地算法，不联网 ----------
-// 以读过/收藏的书为种子，给书库里还没读的书打分：
+// 以读过/心愿清单里的书为种子，给书库里还没读的书打分：
 //   同一作者 > 书名相近（同系列、续作）> 所在文件夹的兴趣浓度（按文件夹层级向上传递、按文件夹大小归一）
 // 再加一点“最近加入书库”的分；每个文件夹、每位作者限量，避免一整屏都是同一类
 function authorKeys(a) {
@@ -244,7 +245,7 @@ function libraryPicks(books, folders, annotations, { dismissed = [], limit = 12,
     const p = x.parts[0]
     if (!p) return '最近加入书库，还没开始读'
     const seed = `《${p.seed.title}》`
-    if (p.kind === 'author') return `和你${p.seed.state === '读完' ? '读完' : p.seed.favorite ? '收藏' : '读过'}的${seed}是同一位作者`
+    if (p.kind === 'author') return `和你${p.seed.state === '读完' ? '读完' : p.seed.wish ? '心愿清单里' : '读过'}的${seed}是同一位作者`
     if (p.kind === 'title') return `书名和${seed}相近，可能是同一系列或续作`
     const sameDir = byId.get(p.seed.id)?.folders.some(f => chain(f).includes(p.folder))
     return `在「${label(p.folder)}」里${sameDir ? `，你读过这里的${seed}` : ''}`

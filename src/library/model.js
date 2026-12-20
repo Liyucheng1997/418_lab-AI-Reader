@@ -29,7 +29,6 @@ function makeWork(members) {
     formats,
     cover: covered?.cover || 0,
     coverId: covered?.id,
-    favorite: formats.some(m => m.favorite),
     folders: [...new Set(formats.flatMap(m => m.folders))],
     addedAt: Math.max(...formats.map(m => m.addedAt)),
     cloud: formats.every(m => m.cloud),
@@ -81,13 +80,12 @@ export function folderPath(folders, id) {
   return path
 }
 
-// 当前视图：{ type: 'all' | 'recent' | 'favorite' | 'unfiled' | 'format' | 'folder' | 'status' | 'storage', value }
+// 当前视图：{ type: 'all' | 'recent' | 'unfiled' | 'format' | 'folder' | 'status' | 'storage', value }
 // storage：local = 不用联网就能读（导入的 + 已下载的），cloud = 只在 OneDrive 云端
 export function filterBooks(books, folders, view, { query, showSub }) {
   let list = books
   switch (view.type) {
     case 'recent': list = books.filter(b => b.lastReadAt > 0); break
-    case 'favorite': list = books.filter(b => b.favorite); break
     case 'unfiled': list = books.filter(b => !b.folders.length); break
     case 'format': list = books.filter(b => formatsOf(b).some(m => (FORMAT_LABEL[m.format] || m.format) === view.value)); break
     case 'status': list = books.filter(b => b.status === view.value); break

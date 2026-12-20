@@ -1,9 +1,10 @@
 // 书库操作：文件夹与图书的右键菜单、增删改
 import {
-  FolderPlus, Pencil, Trash2, Download, FolderInput, BookOpen, Star, StarOff, FolderMinus,
+  FolderPlus, Pencil, Trash2, Download, FolderInput, BookOpen, FolderMinus,
   FolderOpen, Info, CheckCircle2, Circle, BookMarked, Folder, FolderSync, RefreshCw, Unlink,
-  CloudDownload, CloudOff, ImageDown, Network, FileOutput, Combine, Split, Columns2, Files,
+  CloudDownload, CloudOff, ImageDown, Network, FileOutput, Combine, Split, Columns2, Files, Heart, HeartOff, Palette,
 } from 'lucide-react'
+import { createElement } from 'react'
 import { childrenOf, formatsOf, FORMAT_LABEL, pct } from './model.js'
 import { confirmDialog, promptDialog, toast } from '../lib/ui.jsx'
 
@@ -11,7 +12,7 @@ export const errText = e => String(e?.message || e).replace(/^Error invoking rem
 // 关联文件夹的操作会改动磁盘上的文件（重名、权限、OneDrive 占用都可能失败），失败就提示原因
 export const guard = fn => async (...args) => { try { return await fn(...args) } catch (e) { toast(errText(e), 'error') } }
 
-// 书库里的一个条目可能是同一本书的几种格式（几个文件）：归类、收藏、删除等操作对它们一起生效
+// 书库里的一个条目可能是同一本书的几种格式（几个文件）：归类、心愿清单、删除等操作对它们一起生效
 export const memberIds = (lib, ids) => [...new Set([].concat(ids).flatMap(id => formatsOf(lib.workOf(id) || { id }).map(m => m.id)))]
 
 // ---------- PDF 转 EPUB ----------
@@ -152,6 +153,24 @@ export async function unlinkFolder(lib, rootId, name) {
   return true
 }
 
+// 文件夹颜色：苹果系统色，深浅色模式下都清楚
+export const FOLDER_COLORS = [
+  ['红色', '#ff3b30'], ['橙色', '#ff9500'], ['黄色', '#ffcc00'], ['绿色', '#34c759'],
+  ['青色', '#00c7be'], ['蓝色', '#007aff'], ['紫色', '#af52de'], ['粉色', '#ff2d55'], ['灰色', '#8e8e93'],
+]
+const swatch = (color, on) => () => createElement('span', { className: `menu-swatch${color ? '' : ' none'}${on ? ' on' : ''}`, style: color ? { background: color } : null })
+function colorMenu(lib, folder) {
+  const set = color => guard(async () => lib.setFolders(await window.api.updateFolder(folder.id, { color })))()
+  return {
+    label: '颜色', icon: Palette,
+    children: [
+      { label: '默认', icon: swatch(null, !folder.color), onClick: () => set(null) },
+      { sep: true },
+      ...FOLDER_COLORS.map(([label, c]) => ({ label, icon: swatch(c, folder.color === c), onClick: () => set(c) })),
+    ],
+  }
+}
+
 export function folderMenu(lib, folder, nav) {
   // 关联文件夹 = OneDrive 里的目录：新建、改名、拖动都会同步改动磁盘；删除目录请在 OneDrive 里做
   if (folder.linked) return [
@@ -159,6 +178,7 @@ export function folderMenu(lib, folder, nav) {
     { sep: true },
     { label: '新建子文件夹', icon: FolderPlus, onClick: () => newFolder(lib, folder.id) },
     folder.parentId && { label: '重命名', icon: Pencil, onClick: () => renameFolder(lib, folder) },
+    colorMenu(lib, folder),
     { sep: true },
     { label: '全部下载到本地', icon: CloudDownload, onClick: () => folderLocal(lib, folder, true) },
     { label: '释放本地空间（只留在云端）', icon: CloudOff, onClick: () => folderLocal(lib, folder, false) },
@@ -174,6 +194,7 @@ export function folderMenu(lib, folder, nav) {
     { label: '导入文件夹到这里', icon: FolderInput, onClick: async () => lib.afterImport(await window.api.importDialog(folder.id, 'directory')) },
     { sep: true },
     { label: '重命名', icon: Pencil, onClick: () => renameFolder(lib, folder) },
+    colorMenu(lib, folder),
     { label: '移到顶层', icon: Folder, disabled: !folder.parentId, onClick: async () => lib.setFolders(await window.api.moveFolder(folder.id, null)) },
     { label: '删除文件夹', icon: Trash2, danger: true, onClick: () => deleteFolder(lib, folder, () => nav({ type: 'all' })) },
   ]
@@ -231,6 +252,45 @@ export const deleteBooks = guard(async (lib, ids, onDone) => {
   toast(own ? '已删除' : '已删除本地副本，书仍在云端')
 })
 
+// 心愿清单（想读的书）是一种阅读状态；移出心愿清单 = 回到未读（读过一部分的回到在读）
+export const toggleWishlist = guard(async (lib, books) => {
+  const ids = memberIds(lib, books.map(b => b.id))
+  if (books.every(b => b.status === 'wishlist')) {
+    for (const b of books) await lib.updateBooks(memberIds(lib, b.id), { status: b.progress > 0 ? 'reading' : 'unread' })
+    toast('已移出心愿清单')
+  } else {
+    await lib.updateBooks(ids, { status: 'wishlist' })
+    toast(books.length > 1 ? `已把 ${books.length} 本书加入心愿清单` : '已加入心愿清单', 'success')
+  }
+})
+
+// 彻底删除：重复的、质量不好的书不要了，书库里去掉，磁盘上的文件也删掉
+export const purgeBooks = guard(async (lib, ids, onDone) => {
+  const count = [].concat(ids).length
+  ids = memberIds(lib, ids)
+  const books = ids.map(id => lib.books.find(b => b.id === id)).filter(Boolean)
+  const linked = books.filter(b => b.linked).length
+  const own = books.length - linked
+  const sourced = books.filter(b => !b.linked && b.source).length
+  const ok = await confirmDialog({
+    title: count > 1 ? `彻底删除这 ${count} 本书？` : '彻底删除这本书？',
+    message: [
+      count === 1 && `《${books[0]?.title || books[0]?.fileName}》`,
+      '书会从书库中去掉，笔记、AI 对话和思维导图一起删除。',
+      linked && `OneDrive 里的 ${linked} 个文件会移到回收站，云端的也会随之删除。`,
+      own && `导入的书在书库里的副本会被删除${sourced ? '，导入时的原文件如果还在，也移到回收站' : ''}。`,
+      books.length > count && `其中有的书有多种格式，共 ${books.length} 个文件，都会删除。`,
+    ].filter(Boolean).join('\n'),
+    danger: true, okText: '彻底删除',
+  })
+  if (!ok) return
+  const res = await window.api.purgeBooks(ids)
+  lib.setBooks(res.books)
+  onDone?.()
+  if (res.failed.length) toast(`有 ${res.failed.length} 个文件没能删除（可能正被占用）：${res.failed.slice(0, 2).join('、')}`, 'error')
+  else toast(count > 1 ? `已彻底删除 ${count} 本书` : '已彻底删除')
+})
+
 export function bookMenu(lib, books, view, { onEdit, clearSel }) {
   const ids = memberIds(lib, books.map(b => b.id))
   const one = books.length === 1 ? books[0] : null
@@ -238,7 +298,7 @@ export function bookMenu(lib, books, view, { onEdit, clearSel }) {
   const pdf = fmts.find(m => m.format === 'pdf')
   const text = fmts.find(m => m.format !== 'pdf' && m.format !== 'cbz') // 可重排的那种格式（EPUB 等）
   const toConvert = convertible(books)
-  const allFav = books.every(b => b.favorite)
+  const allWish = books.every(b => b.status === 'wishlist')
   const inFolder = view.type === 'folder' && !lib.folders.find(f => f.id === view.value)?.linked
   const tree = folderTreeItems(lib.folders, f => addToFolder(lib, ids, f))
   const linked = ids.map(id => lib.books.find(b => b.id === id)).filter(b => b?.linked)
@@ -274,10 +334,11 @@ export function bookMenu(lib, books, view, { onEdit, clearSel }) {
       label: '从当前文件夹移除', icon: FolderMinus,
       onClick: async () => { lib.setBooks(await window.api.removeFromFolder(ids, view.value)); clearSel?.() },
     },
-    { label: allFav ? '取消收藏' : '收藏', icon: allFav ? StarOff : Star, onClick: () => lib.updateBooks(ids, { favorite: !allFav }) },
+    { label: allWish ? '移出心愿清单' : '加入心愿清单', icon: allWish ? HeartOff : Heart, onClick: () => toggleWishlist(lib, books) },
     {
       label: '标记为', icon: BookMarked,
       children: [
+        { label: '心愿清单（想读）', icon: Heart, onClick: () => lib.updateBooks(ids, { status: 'wishlist' }) },
         { label: '未读', icon: Circle, onClick: () => lib.updateBooks(ids, { status: 'unread', progress: 0, location: null }) },
         { label: '在读', icon: BookOpen, onClick: () => lib.updateBooks(ids, { status: 'reading' }) },
         { label: '已读完', icon: CheckCircle2, onClick: () => lib.updateBooks(ids, { status: 'finished', progress: 1 }) },
@@ -294,6 +355,11 @@ export function bookMenu(lib, books, view, { onEdit, clearSel }) {
       icon: linked.length === all ? CloudOff : Trash2, danger: true,
       disabled: linked.length === all && linked.every(b => b.cloud),
       onClick: () => deleteBooks(lib, books.map(b => b.id), clearSel),
+    },
+    {
+      label: books.length > 1 ? `彻底删除 ${books.length} 本书（连同本地文件）` : '彻底删除（连同本地文件）',
+      icon: Trash2, danger: true,
+      onClick: () => purgeBooks(lib, books.map(b => b.id), clearSel),
     },
   ]
 }

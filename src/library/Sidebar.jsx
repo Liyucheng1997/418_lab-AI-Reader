@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import {
-  Library as LibIcon, Clock, Star, Inbox, FileText, Folder, FolderOpen, ChevronRight, Plus,
+  Library as LibIcon, Clock, Heart, Inbox, FileText, Folder, FolderOpen, ChevronRight, Plus,
   Settings, Moon, Sun, BookOpen, CheckCircle2, Sparkles, Cloud, HardDrive, FolderSync, Compass, FileOutput,
 } from 'lucide-react'
 import { useLib } from '../App.jsx'
@@ -46,7 +46,6 @@ export default function Sidebar({ view, setView }) {
           <Item v={{ type: 'recent' }} icon={Clock} label="最近阅读" />
           <Item v={{ type: 'discover' }} icon={Compass} label="为你推荐" />
           <Item v={{ type: 'convert' }} icon={FileOutput} label="格式转换" count={converting || null} />
-          <Item v={{ type: 'favorite' }} icon={Star} label="收藏" count={books.filter(b => b.favorite).length || null} />
           <Item v={{ type: 'unfiled' }} icon={Inbox} label="未分类" count={books.filter(b => !b.folders.length).length || null} />
         </div>
 
@@ -72,6 +71,7 @@ export default function Sidebar({ view, setView }) {
 
         <div className="sb-group">
           <div className="sb-group-head"><span>阅读状态</span></div>
+          <Item v={{ type: 'status', value: 'wishlist' }} icon={Heart} label="心愿清单" count={books.filter(b => b.status === 'wishlist').length || null} />
           <Item v={{ type: 'status', value: 'reading' }} icon={BookOpen} label="在读" count={books.filter(b => b.status === 'reading').length || null} />
           <Item v={{ type: 'status', value: 'finished' }} icon={CheckCircle2} label="已读完" count={books.filter(b => b.status === 'finished').length || null} />
         </div>
@@ -173,11 +173,12 @@ function FolderNode({ folder, depth, view, setView }) {
           style={{ visibility: kids.length ? 'visible' : 'hidden' }}>
           <ChevronRight size={13} strokeWidth={2.2} />
         </span>
-        {folder.linked && !folder.parentId
-          ? <FolderSync size={16} strokeWidth={1.75} className="ico" />
-          : active || (folder.expanded && kids.length)
-            ? <FolderOpen size={16} strokeWidth={1.75} className="ico" />
-            : <Folder size={16} strokeWidth={1.75} className="ico" />}
+        {(() => {
+          const Icon = folder.linked && !folder.parentId ? FolderSync : active || (folder.expanded && kids.length) ? FolderOpen : Folder
+          // 设了颜色：图标描边用这个颜色，再淡淡地填一层
+          return <Icon size={16} strokeWidth={1.75} className="ico"
+            style={folder.color ? { color: folder.color, fill: folder.color, fillOpacity: 0.22 } : null} />
+        })()}
         <span className="label">{folder.name}</span>
         {count > 0 && <span className="count">{count}</span>}
       </div>

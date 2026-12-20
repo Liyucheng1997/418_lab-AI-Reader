@@ -74,6 +74,12 @@ class Store {
       this.data = { ...this.data, ...raw }
     } catch {}
     this.data.settings = mergeDeep(DEFAULT_SETTINGS, this.data.settings || {})
+    // “收藏”改成了阅读状态“心愿清单”：收藏过、还没开始读的书放进心愿清单，在读 / 读完的保持原状态
+    for (const b of this.data.books) {
+      if (!('favorite' in b)) continue
+      if (b.favorite && b.status !== 'reading' && b.status !== 'finished') b.status = 'wishlist'
+      delete b.favorite
+    }
     this.timer = null
   }
   save() {

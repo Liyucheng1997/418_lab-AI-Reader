@@ -109,9 +109,10 @@ function importFile(file, folderId) {
   const { title, author } = parseFileName(name)
   const book = {
     id, format: ext, fileName: name, size: stat.size,
+    source: file, // 导入时的原文件，彻底删除时一并移到回收站
     title, author,
     addedAt: now(), lastReadAt: 0, progress: 0, location: null,
-    cover: 0, favorite: false, status: 'unread', folders: folderId ? [folderId] : [],
+    cover: 0, status: 'unread', folders: folderId ? [folderId] : [],
     metaParsed: false,
   }
   store.data.books.push(book)
@@ -256,17 +257,31 @@ function setupIpc() {
     // 关联文件夹（OneDrive）里的书：只删本地副本，书留在云端、也留在书库里
     const linkedBooks = ids.map(findBook).filter(b => b?.linked)
     if (linkedBooks.length) await keepLocal(linkedBooks, false)
-    const removed = ids.map(findBook).filter(b => b && !b.linked)
-    for (const b of removed) {
-      fs.rmSync(path.join(BOOK_DIR, b.id + '.' + b.format), { force: true })
-      fs.rmSync(path.join(COVER_DIR, b.id + '.png'), { force: true })
-      ocr.remove(b.id)
-      delete store.data.annotations[b.id]
-      store.deleteChat(b.id)
-    }
-    store.data.books = store.data.books.filter(b => !removed.includes(b))
+    forgetBooks(ids.map(findBook).filter(b => b && !b.linked))
     store.save()
     return store.data.books
+  })
+  // 彻底删除：书从书库里去掉，磁盘上的文件也不要了（重复的、质量不好的书）
+  // 导入的书删掉书库里的副本；关联文件夹（OneDrive）里的书把原文件移到回收站，OneDrive 也会同步删掉云端的
+  h('books:purge', async ids => {
+    // 导入的书如果记着原文件（新版本导入的才有），原文件还在、大小没变，也移到回收站
+    const books = ids.map(findBook).filter(Boolean)
+    const failed = [] // 没能移到回收站的文件
+    const kept = [] // 关联文件夹里的原文件没删掉：书留在书库里
+    const inUse = new Set(store.data.books.filter(b => b.linked && !books.includes(b)).map(b => bookPath(b)?.toLowerCase()))
+    for (const b of books) {
+      const file = b.linked ? bookPath(b) : b.source
+      if (!file || !fs.existsSync(file)) continue
+      if (!b.linked && (inUse.has(file.toLowerCase()) || fs.statSync(file).size !== b.size)) continue
+      try { await shell.trashItem(file) } catch (e) {
+        failed.push(b.fileName || b.title)
+        if (b.linked) kept.push(b)
+        console.warn('移到回收站失败', file, e.message)
+      }
+    }
+    forgetBooks(books.filter(b => !kept.includes(b)))
+    store.save()
+    return { books: store.data.books, failed }
   })
   h('books:keep-local', async (ids, keep) => { await keepLocal(ids.map(findBook).filter(b => b?.linked), keep); store.save(); return store.data.books })
   h('books:find-cover', async id => {
@@ -566,6 +581,7 @@ function setupIpc() {
         r.book.title = version.title || it.title
         r.book.author = version.author || it.author
         r.book.sourceRef = `zlibrary:${version.id}:${version.hash}`
+        delete r.book.source // 临时文件，导入后就删了
       }
       it.bookId = r.book.id
       it.free = version
@@ -659,7 +675,7 @@ async function deliverEpub(conv, buf) {
         id: crypto.randomUUID(), format: 'epub', fileName: path.basename(epubBeside(pdf.fileName)), size: buf.length,
         title: pdf.title, author: pdf.author,
         addedAt: now(), lastReadAt: 0, progress: 0, location: null,
-        cover: 0, favorite: false, status: 'unread', folders: [...pdf.folders], metaParsed: false,
+        cover: 0, status: 'unread', folders: [...pdf.folders], metaParsed: false,
       }
       store.data.books.push(epub)
     }
@@ -672,6 +688,18 @@ async function deliverEpub(conv, buf) {
   store.save()
   if (win && !win.isDestroyed()) win.webContents.send('lib:changed', libSnapshot())
   return epub
+}
+
+// 把书从书库里去掉：书库里的副本、封面、OCR、笔记、AI 对话 / 导图 / 译文一起清掉（关联文件夹里的原文件不在这里动）
+function forgetBooks(books) {
+  for (const b of books) {
+    if (!b.linked) fs.rmSync(path.join(BOOK_DIR, b.id + '.' + b.format), { force: true })
+    fs.rmSync(path.join(COVER_DIR, b.id + '.png'), { force: true })
+    ocr.remove(b.id)
+    delete store.data.annotations[b.id]
+    store.deleteChat(b.id)
+  }
+  store.data.books = store.data.books.filter(b => !books.includes(b))
 }
 
 // OneDrive“释放空间 / 始终保留在此设备”

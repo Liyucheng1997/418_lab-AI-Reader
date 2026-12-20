@@ -53,7 +53,7 @@ export default function Discover() {
   const useAI = libMode === 'ai' && aiPicks.length >= 4
   const libItems = (useAI ? aiPicks : local.items).filter(x => byId.has(x.bookId))
   const basis = profile.liked.length
-    ? `根据你读过、在读和收藏的 ${profile.liked.length} 本书`
+    ? `根据你读过、在读和心愿清单里的 ${profile.liked.length} 本书`
     : '你还没开始读书，先读几本，推荐会越来越准'
 
   return (
@@ -121,7 +121,7 @@ export default function Discover() {
             ))}
           </div>
         ) : (
-          <div className="rec-empty">{local.seeds ? '书库里暂时没有找到和你口味相近、还没读的书。' : '先读几本书、收藏或划线，就能从书库里给你挑下一本。'}</div>
+          <div className="rec-empty">{local.seeds ? '书库里暂时没有找到和你口味相近、还没读的书。' : '先读几本书、加几本到心愿清单或划线，就能从书库里给你挑下一本。'}</div>
         )}
 
         <div className="rec-section-head">

@@ -125,7 +125,7 @@ function applyScan(data, root, files, { extOf, parseFileName, now }) {
     data.books.push({
       id, format: extOf(fileName), fileName, size: file.size, title, author,
       addedAt: now(), lastReadAt: 0, progress: 0, location: null,
-      cover: 0, favorite: false, status: 'unread', folders: [fid],
+      cover: 0, status: 'unread', folders: [fid],
       metaParsed: false, linked: { root: root.id, rel: file.rel }, cloud: file.cloud,
     })
     seen.add(id)

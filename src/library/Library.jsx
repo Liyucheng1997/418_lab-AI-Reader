@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Search, LayoutGrid, List, Plus, ChevronDown, FolderInput, Download, Folder, ChevronRight,
-  BookOpen, Star, Check, X, FolderPlus, Trash2, Library as LibIcon, Cloud, HardDrive, FolderSync, FileOutput, Columns2, Network,
+  BookOpen, Heart, Check, X, FolderPlus, Trash2, Library as LibIcon, Cloud, HardDrive, FolderSync, FileOutput, Columns2, Network,
 } from 'lucide-react'
 import { useLib } from '../App.jsx'
 import { openMenu, Modal } from '../lib/ui.jsx'
@@ -12,11 +12,11 @@ import Conversions from './Conversions.jsx'
 import {
   filterBooks, sortBooks, folderPath, childrenOf, countIn, formatLabel, formatsOf, formatDate, pct,
 } from './model.js'
-import { bookMenu, folderMenu, newFolder, folderTreeItems, addToFolder, deleteBooks, linkFolder, memberIds, convertBooks, convertible } from './actions.js'
+import { bookMenu, folderMenu, newFolder, folderTreeItems, addToFolder, deleteBooks, purgeBooks, toggleWishlist, linkFolder, convertBooks, convertible } from './actions.js'
 import { drag, startBookDrag, endDrag, hasFiles } from './dnd.js'
 
-const VIEW_TITLE = { all: '全部图书', recent: '最近阅读', favorite: '收藏', unfiled: '未分类' }
-const STATUS_TITLE = { reading: '在读', finished: '已读完' }
+const VIEW_TITLE = { all: '全部图书', recent: '最近阅读', unfiled: '未分类' }
+const STATUS_TITLE = { wishlist: '心愿清单', reading: '在读', finished: '已读完' }
 const CONV_SHORT = { queued: '排队中', paused: '已暂停', error: '转换出错', canceled: '已取消', done: '正在保存' }
 const SORTS = [['lastRead', '最近阅读'], ['added', '添加时间'], ['title', '书名'], ['author', '作者'], ['progress', '阅读进度']]
 
@@ -51,7 +51,7 @@ export default function Library() {
       if ((e.ctrlKey || e.metaKey) && e.key === 'f') { e.preventDefault(); searchRef.current?.focus() }
       if ((e.ctrlKey || e.metaKey) && e.key === 'a') { e.preventDefault(); setSel(list.map(b => b.id)) }
       if (e.key === 'Escape') setSel([])
-      if (e.key === 'Delete' && sel.length) deleteBooks(lib, sel, () => setSel([]))
+      if (e.key === 'Delete' && sel.length) (e.shiftKey ? purgeBooks : deleteBooks)(lib, sel, () => setSel([]))
       if (e.key === 'Enter' && sel.length === 1) lib.openBook(sel[0])
     }
     window.addEventListener('keydown', k)
@@ -209,7 +209,7 @@ export default function Library() {
               { sep: true },
               { label: '新建文件夹…', icon: FolderPlus, onClick: () => newFolder(lib, null, f => addToFolder(lib, sel, f)) },
             ])}><Folder size={14} />添加到文件夹</button>
-            <button className="btn btn-sm" onClick={() => lib.updateBooks(memberIds(lib, sel), { favorite: !selBooks.every(b => b.favorite) })}><Star size={14} />收藏</button>
+            <button className="btn btn-sm" onClick={() => toggleWishlist(lib, selBooks)}><Heart size={14} />{selBooks.every(b => b.status === 'wishlist') ? '移出心愿清单' : '心愿清单'}</button>
             {convertible(selBooks).length > 0 && (
               <button className="btn btn-sm" onClick={() => convertBooks(lib, convertible(selBooks))}><FileOutput size={14} />转为 EPUB</button>
             )}
@@ -320,7 +320,7 @@ function BookCard({ book, selected, index, ...handlers }) {
       <div className="cover">
         <Cover book={book} />
         {conv && <span className="conv-tag" title={conv.message}><span className="spinner" />{conv.status === 'running' ? `转换中 ${Math.round(conv.percent)}%` : CONV_SHORT[conv.status] || '转换'}</span>}
-        {book.favorite && <span className="fav"><Star size={12} fill="currentColor" /></span>}
+        {book.status === 'wishlist' && <span className="fav" title="心愿清单"><Heart size={12} fill="currentColor" /></span>}
         {selected && <span className="check"><Check size={14} strokeWidth={3} /></span>}
         {book.progress > 0 && book.status !== 'finished' && <div className="bar"><i style={{ width: pct(book.progress) }} /></div>}
       </div>
@@ -333,6 +333,7 @@ function BookCard({ book, selected, index, ...handlers }) {
           <span className="grow" />
           {book.status === 'finished'
             ? <span className="status-dot done">已读完</span>
+            : book.status === 'wishlist' && !(book.progress > 0) ? <span className="status-dot wish">想读</span>
             : book.progress > 0 ? <span className="pct">{pct(book.progress)}</span> : null}
         </div>
       </div>
@@ -360,11 +361,11 @@ function BookList({ list, sel, onClick, onContextMenu, onDragStart, sort, setSor
           onDragStart={e => onDragStart(e, b)} onDragEnd={endDrag}
           onClick={e => onClick(e, b)} onContextMenu={e => onContextMenu(e, b)}>
           <div className="mini-cover"><Cover book={b} mini /></div>
-          <div className="t" title={b.title}>{b.favorite && <Star size={12} fill="#ffd60a" color="#ffd60a" />}{b.title}{b.linked && <Where book={b} inline />}</div>
+          <div className="t" title={b.title}>{b.status === 'wishlist' && <Heart size={12} fill="#ff375f" color="#ff375f" />}{b.title}{b.linked && <Where book={b} inline />}</div>
           <div className="c">{b.author || '—'}</div>
           <div className="c">{formatLabel(b)}</div>
           <div className="c">
-            {b.status === 'finished' ? <span className="status-dot done">已读完</span> : (
+            {b.status === 'finished' ? <span className="status-dot done">已读完</span> : b.status === 'wishlist' && !(b.progress > 0) ? <span className="status-dot wish">想读</span> : (
               <>
                 {pct(b.progress)}
                 <div className="mini-bar"><i style={{ width: pct(b.progress) }} /></div>
