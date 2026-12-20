@@ -85,6 +85,11 @@ export function folderPath(folders, id) {
 export function filterBooks(books, folders, view, { query, showSub }) {
   let list = books
   switch (view.type) {
+    case 'assistant': {
+      const ids = new Set(view.ids)
+      list = books.filter(b => formatsOf(b).some(m => ids.has(m.id)))
+      break
+    }
     case 'recent': list = books.filter(b => b.lastReadAt > 0); break
     case 'unfiled': list = books.filter(b => !b.folders.length); break
     case 'format': list = books.filter(b => formatsOf(b).some(m => (FORMAT_LABEL[m.format] || m.format) === view.value)); break

@@ -250,6 +250,7 @@ export const deleteBooks = guard(async (lib, ids, onDone) => {
   lib.setBooks(await window.api.deleteBooks(ids))
   onDone?.()
   toast(own ? '已删除' : '已删除本地副本，书仍在云端')
+  return true
 })
 
 // 心愿清单（想读的书）是一种阅读状态；移出心愿清单 = 回到未读（读过一部分的回到在读）
@@ -293,7 +294,7 @@ export const purgeBooks = guard(async (lib, ids, onDone) => {
 
 // 右键“问 AI”：交给书库助手（选一本和选几本时能做的事不一样）
 const ASK = {
-  one: [['intro', '简介这本书'], ['concepts', '核心概念与阅读难度'], ['versions', '不同版本的区别'], ['similar', '找相似的书']],
+  one: [['concepts', '核心概念与阅读难度'], ['versions', '不同版本的区别'], ['similar', '找相似的书']],
   many: [['compare', '比较这几本书'], ['organize', '整理归类'], ['order', '建议阅读顺序']],
 }
 
@@ -311,6 +312,7 @@ export function bookMenu(lib, books, view, { onEdit, clearSel, onAsk }) {
   const all = ids.length
   return [
     one && { label: one.progress > 0 ? '继续阅读' : '开始阅读', icon: BookOpen, onClick: () => lib.openBook(one.id) },
+    one && onAsk && { label: '书籍介绍', icon: Sparkles, onClick: () => onAsk('intro', books) },
     fmts.length > 1 && {
       label: '打开方式', icon: Files,
       children: fmts.map(m => ({

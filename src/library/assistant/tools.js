@@ -2,7 +2,9 @@
 //   · 只读工具（search / book / read / versions / similar …）由助手自动执行，结果再交给 AI
 //   · 会改动书库的操作（归类、改状态、改书名、合并、删除）只由 AI 提出，用户在卡片上确认后才执行
 import { formatsOf, formatLabel, FORMAT_LABEL, childrenOf, descendants, folderPath, countIn, pct, formatDate } from '../model.js'
+import { cleanTitle, similar, norm, searchWorks, duplicateGroups } from './catalog.js'
 import { openBookRecord } from '../../lib/foliate.js'
+export { cleanTitle, similar } from './catalog.js'
 
 // ---------- 短编号：AI 用它指代书和文件夹（真实 id 太长，浪费上下文） ----------
 const B36 = '0123456789abcdefghijklmnopqrstuvwxyz'
@@ -41,29 +43,6 @@ export function folderByRef(lib, ref) {
 }
 
 // ---------- 文字处理 ----------
-export function cleanTitle(title) {
-  let t = String(title || '')
-    .replace(/\.(pdf|epub|mobi|azw3?|txt|fb2|cbz)$/i, '')
-    .replace(/(sobooks(\.cc)?|z-?library|1lib|zlib|www\.[\w.]+|epub\s*掌上书苑|精排|高清|扫描版|文字版|彩色|完整版|中文版|副本|copy)/gi, ' ')
-    .replace(/\d{10,13}/g, ' ')
-    .replace(/^\s*([【[（(][^】\]）)]{0,10}[】\]）)][\s\-_]*)+/, '')
-    .replace(/^[^\p{L}\p{N}]+/u, '')
-    .replace(/^[\d._\-、\s]+(?=\D)/, '')
-  t = t.split(/[(（【[《》]/)[0] || t
-  t = t.split(/\s+-\s+/)[0]
-  return t.replace(/[_+]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)
-}
-const norm = s => String(s || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
-const grams = s => { const m = new Map(); for (let i = 0; i < s.length - 1; i++) { const g = s.slice(i, i + 2); m.set(g, (m.get(g) || 0) + 1) } return m }
-export function similar(a, b) {
-  a = norm(a); b = norm(b)
-  if (!a || !b) return 0
-  if (a.includes(b) || b.includes(a)) return Math.min(a.length, b.length) / Math.max(a.length, b.length) >= 0.4 ? 1 : 0.5
-  const A = grams(a), B = grams(b)
-  let hit = 0
-  for (const [g, n] of A) hit += Math.min(n, B.get(g) || 0)
-  return (2 * hit) / (Math.max(1, a.length - 1) + Math.max(1, b.length - 1))
-}
 function authorKeys(a) {
   return String(a || '')
     .replace(/[[【(（〔][^\]】)）〕]{1,8}[\]】)）〕]/g, ' ')
@@ -94,34 +73,14 @@ export function bookLine(lib, b, { folder = true } = {}) {
 }
 
 // ---------- 只读工具 ----------
-function search(lib, { query = '', author = '', folder = '', status = '', format = '', limit = 30 }) {
-  let list = lib.works
-  if (folder) {
-    const f = folderByRef(lib, folder)
-    if (!f) return `找不到文件夹 ${folder}`
-    const ids = new Set(descendants(lib.folders, f.id))
-    list = list.filter(b => b.folders.some(x => ids.has(x)))
-  }
-  if (status) list = list.filter(b => (b.status || 'unread') === status)
-  if (format) list = list.filter(b => formatsOf(b).some(m => (FORMAT_LABEL[m.format] || m.format).toLowerCase() === String(format).toLowerCase()))
-  const ak = authorKeys(author)
-  if (author) list = list.filter(b => { const k = authorKeys(b.author); return ak.some(a => k.some(x => x.includes(a) || a.includes(x))) || norm(b.author).includes(norm(author)) })
-  const words = String(query).split(/[\s,，、]+/).map(norm).filter(Boolean)
-  let scored = list.map(b => ({ b, s: 0 }))
-  if (words.length) {
-    scored = list.map(b => {
-      const hay = norm(formatsOf(b).map(m => `${m.title} ${m.author} ${m.fileName}`).join(' '))
-      let s = 0
-      for (const w of words) {
-        if (hay.includes(w)) s += 2 + w.length * 0.1
-        else if (w.length >= 3) s += Math.max(0, similar(w, cleanTitle(b.title)) - 0.45) * 2
-      }
-      return { b, s }
-    }).filter(x => x.s > 0).sort((x, y) => y.s - x.s)
-  }
-  const n = Math.min(Number(limit) || 30, 80)
-  if (!scored.length) return '没有找到符合条件的书。可以换个关键词（比如更短的词、同义词、英文原名）再搜。'
-  return `共 ${scored.length} 本${scored.length > n ? `，列出前 ${n} 本` : ''}：\n` + scored.slice(0, n).map(x => bookLine(lib, x.b)).join('\n')
+function search(lib, { folder, limit, offset, ...options }) {
+  const f = folder && folder !== 'unfiled' && folderByRef(lib, folder)
+  if (folder && folder !== 'unfiled' && !f) return `找不到文件夹 ${folder}`
+  const list = searchWorks(lib, { ...options, folder: f?.id || folder, fuzzy: true })
+  if (!list.length) return '没有找到符合条件的书。可以换个关键词（比如更短的词、同义词、英文原名）再搜。'
+  const start = Math.max(0, Math.floor(Number(offset) || 0))
+  const page = list.slice(start, start + Math.max(1, Math.min(Number(limit) || 30, 80)))
+  return `共 ${list.length} 本，跳过 ${start} 本，列出 ${page.length} 本：\n` + page.map(b => bookLine(lib, b)).join('\n')
 }
 
 let annCache = null
@@ -173,7 +132,7 @@ export async function sampleBook(record, chars = 8000) {
       if (book.pdf) {
         const n = book.pdf.numPages
         size = `共 ${n} 页`
-        for (let i = 0; i < n && text.length < chars; i++) {
+        for (let i = 0; i < Math.min(n, 30) && text.length < chars; i++) {
           try {
             const tc = await (await book.pdf.getPage(i + 1)).getTextContent()
             const t = clean(tc.items.map(x => x.str + (x.hasEOL ? '\n' : '')).join(''))
@@ -204,6 +163,7 @@ export async function sampleBook(record, chars = 8000) {
       book.destroy?.()
     }
   })()
+  if (sampleCache.size >= 24) sampleCache.delete(sampleCache.keys().next().value)
   sampleCache.set(key, job)
   job.catch(() => sampleCache.delete(key))
   return job
@@ -317,23 +277,11 @@ function duplicates(lib, { folder = '', limit = 40 }) {
     const ids = new Set(descendants(lib.folders, f.id))
     list = list.filter(b => b.folders.some(x => ids.has(x)))
   }
-  // 先按清理后的书名分桶，再在相邻的桶之间比相似度，避免几千本书两两比较
-  const keyed = list.map(b => ({ b, k: norm(cleanTitle(b.title) || b.title) })).filter(x => x.k.length >= 2).sort((x, y) => x.k.localeCompare(y.k))
-  const groups = []
-  const used = new Set()
-  for (let i = 0; i < keyed.length; i++) {
-    if (used.has(i)) continue
-    const g = [keyed[i]]
-    for (let j = i + 1; j < Math.min(keyed.length, i + 30); j++) {
-      if (used.has(j)) continue
-      if (keyed[j].k === keyed[i].k || (keyed[i].k.length >= 4 && similar(keyed[i].k, keyed[j].k) >= 0.85)) { g.push(keyed[j]); used.add(j) }
-    }
-    if (g.length > 1) groups.push(g.map(x => x.b))
-  }
-  if (!groups.length) return '没有发现书名重复的书。'
+  const groups = duplicateGroups(list)
+  if (!groups.length) return '没有发现疑似重复的书。'
   const n = Math.min(Number(limit) || 40, 100)
-  return `发现 ${groups.length} 组书名相同或非常接近的书${groups.length > n ? `，列出前 ${n} 组` : ''}（同一本书的不同格式已经合并显示，这里是分开的条目）：\n`
-    + groups.slice(0, n).map((g, i) => `第 ${i + 1} 组：\n${g.map(b => '  ' + bookLine(lib, b) + ` ｜ ${mb(formatsOf(b).reduce((s, m) => s + (m.size || 0), 0))}`).join('\n')}`).join('\n')
+  return `发现 ${groups.length} 组疑似重复的书（最多列出 ${n} 组，未核对文件内容，不能据此认定文件相同）：\n`
+    + groups.slice(0, n).map(({ works, reason }, i) => `第 ${i + 1} 组（${reason}）：\n${works.map(b => '  ' + bookLine(lib, b) + ' ｜ ' + formatsOf(b).map(m => m.size + ' 字节').join('、')).join('\n')}`).join('\n')
 }
 
 function stats(lib) {
@@ -370,7 +318,7 @@ export const TOOLS = {
   unfiled: { label: () => '查看未分类的书', run: unfiled },
 }
 
-export const TOOL_DOC = `- search {"query":"关键词，空格分隔，命中任一", "author":"", "folder":"f编号", "status":"unread|reading|finished|wishlist", "format":"EPUB|PDF|…", "limit":30}：按书名/作者/文件名模糊搜索书库。找主题相关的书时，用多个同义词、中英文书名分别搜。
+export const TOOL_DOC = `- search {"query":"关键词，空格分隔，命中任一", "author":"", "folder":"可选 f编号 或 unfiled", "status":"unread|reading|finished|wishlist", "format":"EPUB|PDF|…", "storage":"local|cloud", "matchAll":false, "offset":0, "limit":30}：offset 用于翻页，matchAll 为 true 时要求所有关键词都匹配。按书名/作者/文件名模糊搜索书库。找主题相关的书时，用多个同义词、中英文书名分别搜。
 - book {"book":"b编号"}：一本书的详细信息（各格式文件、大小、文件名、所在文件夹、阅读进度、标注数）。
 - read {"book":"b编号", "chars":8000, "format":"可选 epub/pdf…"}：读取这本书的元数据、目录和开头正文样本（云端的书会先下载，稍慢）。介绍一本书、判断难度、比较版本时用；比较版本时对每个版本分别读，chars 可以小一些（如 3000）。
 - folders {"folder":"可选 f编号", "depth":2}：文件夹树和每个文件夹的书数。
@@ -403,7 +351,7 @@ export function describeAction(lib, a) {
       }
       const f = folderByRef(lib, a.folder)
       if (!f) return null
-      return { icon: 'folder', text: `${f.linked ? '移动' : '添加'}到「${folderPath(lib.folders, f.id).map(x => x.name).slice(-2).join(' / ')}」：${names}`, ws }
+      return { icon: 'folder', text: `${f.linked ? '移动' : '添加'}到「${folderPath(lib.folders, f.id).map(x => x.name).slice(-2).join(' / ')}」：${names}`, ws, danger: !!f.linked }
     }
     case 'unfile': {
       const f = folderByRef(lib, a.folder)
@@ -420,7 +368,7 @@ export function describeAction(lib, a) {
     }
     case 'merge':
       if (ws.length < 2) return null
-      return { icon: 'combine', text: `合并为同一本书：${names}`, ws }
+      return { icon: 'combine', text: `合并为同一本书：${names}`, ws, danger: true }
     case 'delete':
       return { icon: 'trash', text: `从书库删除：${names}`, ws, danger: true }
   }
@@ -429,13 +377,28 @@ export function describeAction(lib, a) {
 
 const ids = (lib, ws) => [...new Set(ws.flatMap(w => formatsOf(w).map(m => m.id)))]
 
+// 旧会话中的短编号可能失效，书也可能已拆分、合并或移到另一个目录。
+export function actionTarget(lib, a, d) {
+  const folder = a.newFolder ? a.parent : a.folder
+  const dest = folder && folderByRef(lib, folder)
+  if (folder && !dest) return null
+  if (d.ws.length !== [].concat(a.books || a.book).length) return null
+  return JSON.stringify([
+    d.text, dest?.id, dest?.linked,
+    d.ws.map(w => [w.title, w.author, w.folders, formatsOf(w).map(m => [m.id, m.fileName, m.size])]),
+  ])
+}
+
 // 依次执行用户勾选的操作；返回执行结果的文字说明
 export async function runActions(lib, list, { deleteBooks }) {
   const done = [], failed = []
   let folders = lib.folders
   for (const a of list) {
     const d = describeAction(lib, a)
-    if (!d) continue
+    if (!d || !a._target || actionTarget(lib, a, d) !== a._target) {
+      failed.push(`${a._text}（书库已变化或旧建议缺少文件信息，请重新提问）`)
+      continue
+    }
     try {
       switch (a.op) {
         case 'move': {
@@ -474,7 +437,10 @@ export async function runActions(lib, list, { deleteBooks }) {
           await lib.updateBooks(ids(lib, d.ws), { work: crypto.randomUUID(), solo: false })
           break
         case 'delete':
-          await deleteBooks(lib, d.ws.map(w => w.id))
+          if (!await deleteBooks(lib, d.ws.map(w => w.id))) {
+            failed.push(d.text + '（未删除）')
+            continue
+          }
           break
       }
       done.push(d.text)

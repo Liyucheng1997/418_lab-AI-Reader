@@ -93,10 +93,16 @@ class Store {
     fs.renameSync(tmp, this.file)
   }
   getChat(bookId) {
-    try { return JSON.parse(fs.readFileSync(path.join(this.chatDir, bookId + '.json'), 'utf8')) } catch { return [] }
+    try { return JSON.parse(fs.readFileSync(path.join(this.chatDir, bookId + '.json'), 'utf8')) }
+    catch (error) {
+      if (bookId === '__library__' && error.code !== 'ENOENT') throw error
+      return []
+    }
   }
   setChat(bookId, messages) {
-    fs.writeFileSync(path.join(this.chatDir, bookId + '.json'), JSON.stringify(messages))
+    const file = path.join(this.chatDir, bookId + '.json')
+    fs.writeFileSync(file + '.tmp', JSON.stringify(messages))
+    fs.renameSync(file + '.tmp', file)
   }
   deleteChat(bookId) {
     fs.rmSync(path.join(this.chatDir, bookId + '.json'), { force: true })

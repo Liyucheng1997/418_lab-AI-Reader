@@ -16,7 +16,7 @@ import {
 import { bookMenu, folderMenu, newFolder, folderTreeItems, addToFolder, deleteBooks, purgeBooks, toggleWishlist, linkFolder, convertBooks, convertible } from './actions.js'
 import { drag, startBookDrag, endDrag, hasFiles } from './dnd.js'
 
-const VIEW_TITLE = { all: '全部图书', recent: '最近阅读', unfiled: '未分类' }
+const VIEW_TITLE = { all: '全部图书', recent: '最近阅读', unfiled: '未分类', assistant: '管家选书' }
 const STATUS_TITLE = { wishlist: '心愿清单', reading: '在读', finished: '已读完' }
 const CONV_SHORT = { queued: '排队中', paused: '已暂停', error: '转换出错', canceled: '已取消', done: '正在保存' }
 const SORTS = [['lastRead', '最近阅读'], ['added', '添加时间'], ['title', '书名'], ['author', '作者'], ['progress', '阅读进度']]
@@ -40,6 +40,11 @@ export default function Library() {
   const askAI = (kind, works) => { setAiOpen(true); setAiRequest({ id: Math.random(), kind, works }) }
 
   const setView = v => { setViewRaw(v); setSel([]); sessionStorage.setItem('lib-view', JSON.stringify(v)) }
+  const showWorks = works => {
+    const back = view.type === 'assistant' ? view.back : { view, query }
+    setQuery('')
+    setView({ type: 'assistant', ids: works.map(w => w.id), back })
+  }
   useEffect(() => {
     if (view.type === 'folder' && !folders.some(f => f.id === view.value)) setView({ type: 'all' })
   }, [folders])
@@ -52,6 +57,7 @@ export default function Library() {
 
   useEffect(() => {
     const k = e => {
+      if (e.target.closest('.lib-ai, .modal')) return
       if (e.target.closest('input, textarea')) { if (e.key === 'Escape') e.target.blur(); return }
       if ((e.ctrlKey || e.metaKey) && e.key === 'f') { e.preventDefault(); searchRef.current?.focus() }
       if ((e.ctrlKey || e.metaKey) && e.key === 'a') { e.preventDefault(); setSel(list.map(b => b.id)) }
@@ -151,8 +157,8 @@ export default function Library() {
           </label>
           <span className="grow" />
           {lib.parsing > 0 && <span className="parse-tip"><span className="spinner" />正在读取封面…</span>}
-          <button className={`ai-btn no-drag ${aiOpen ? 'on' : ''}`} title="书库 AI 助手：介绍、比较版本、找相似的书、整理书库" onClick={() => setAiOpen(!aiOpen)}>
-            <Sparkles size={14} strokeWidth={2.2} />AI 助手
+          <button className={`ai-btn no-drag ${aiOpen ? 'on' : ''}`} title="书库管家 · 检索、查重、比较版本和整理书库" onClick={() => setAiOpen(!aiOpen)}>
+            <Sparkles size={14} strokeWidth={2.2} />书库管家
           </button>
         </div>
 
@@ -163,6 +169,10 @@ export default function Library() {
         <div className="lib-head">
           <div className="titles">
             <div className="crumbs">
+              {view.type === 'assistant' && <button className="link" onClick={() => {
+                setQuery(view.back.query)
+                setView(view.back.view)
+              }}>← 返回{VIEW_TITLE[view.back.view.type] || '原列表'}</button>}
               {view.type === 'folder' && (
                 <>
                   <span className="link" onClick={() => setView({ type: 'all' })}>全部图书</span>
@@ -195,7 +205,7 @@ export default function Library() {
           </div>
         </div>
 
-        <div className="lib-body" onClick={e => { if (e.target === e.currentTarget) setSel([]) }}>
+        <div className="lib-body" key={view.type === 'assistant' ? view.ids.join(',') : 'library'} onClick={e => { if (e.target === e.currentTarget) setSel([]) }}>
           {subfolders.length > 0 && (
             <div className="subfolders">
               {subfolders.map(f => <FolderChip key={f.id} folder={f} setView={setView} />)}
@@ -242,7 +252,7 @@ export default function Library() {
         {aiOpen && (
           <LibraryAssistant view={view} title={title} list={list} selected={selBooks}
             request={aiRequest} onRequestHandled={() => setAiRequest(null)}
-            locate={locate} openFolder={id => setView({ type: 'folder', value: id })} onClose={() => setAiOpen(false)} />
+            locate={locate} showWorks={showWorks} openFolder={id => { setQuery(''); setView({ type: 'folder', value: id }) }} onClose={() => setAiOpen(false)} />
         )}
         </div>
         {fileDrop && (

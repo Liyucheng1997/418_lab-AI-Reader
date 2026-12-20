@@ -11,6 +11,7 @@ const edge = require('./edge-tts.cjs')
 const { OcrStore } = require('./ocr.cjs')
 const linked = require('./linked.cjs')
 const covers = require('./covers.cjs')
+const { lookupBook } = require('./book-info.cjs')
 const rec = require('./recommend.cjs')
 const { ZLibrary, SessionStore } = require('./zlibrary.cjs')
 const { Converter } = require('./convert.cjs')
@@ -412,6 +413,33 @@ function setupIpc() {
   h('ann:all', () => store.data.annotations)
 
   h('chat:get', bookId => store.getChat(bookId))
+  h('library:book-info', id => {
+    const book = findBook(id)
+    return book ? lookupBook(webFetch, book, store.data.settings.googleBooksKey) : []
+  })
+  // 仅按书库编号读取本地文件。分块核对，避免把大 PDF 送到渲染进程。
+  h('library:verify-files', async ids => {
+    if (!Array.isArray(ids) || ids.length > 100) throw new Error('每次最多核对 100 个文件')
+    const groups = new Map()
+    const skipped = []
+    for (const id of new Set(ids)) {
+      const b = findBook(id)
+      const file = b && !b.cloud && bookPath(b)
+      if (!file) { skipped.push(id); continue }
+      try {
+        const before = await fs.promises.stat(file)
+        if (!before.isFile() || !before.size) throw new Error()
+        const hash = crypto.createHash('sha256')
+        for await (const chunk of fs.createReadStream(file)) hash.update(chunk)
+        const after = await fs.promises.stat(file)
+        if (before.size !== after.size || before.mtimeMs !== after.mtimeMs) throw new Error()
+        const key = hash.digest('hex')
+        if (!groups.has(key)) groups.set(key, [])
+        groups.get(key).push(id)
+      } catch { skipped.push(id) }
+    }
+    return { matches: [...groups.values()].filter(g => g.length > 1), skipped }
+  })
   h('chat:set', (bookId, messages) => { store.setChat(bookId, messages); return true })
   h('mindmap:get', bookId => store.getMindMap(bookId))
   h('mindmap:set', (bookId, doc) => { store.setMindMap(bookId, doc); return true })
@@ -461,11 +489,13 @@ function setupIpc() {
   ipcMain.handle('ai:chat', async (e, reqId, payload) => {
     const ctrl = new AbortController()
     aiJobs.set(reqId, ctrl)
+    let response = ''
     try {
       await streamChat(store.data.settings.ai, payload, text => {
+        response += text
         if (!e.sender.isDestroyed()) e.sender.send('ai:delta', reqId, text)
       }, ctrl.signal)
-      return { ok: true }
+      return { ok: true, text: response }
     } catch (err) {
       if (ctrl.signal.aborted) return { ok: true, aborted: true }
       return { ok: false, error: err?.message || String(err) }

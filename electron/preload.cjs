@@ -42,6 +42,8 @@ contextBridge.exposeInMainWorld('api', {
   setAnnotations: (bookId, list) => invoke('ann:set', bookId, list),
   allAnnotations: () => invoke('ann:all'),
   getChat: bookId => invoke('chat:get', bookId),
+  lookupBook: id => invoke('library:book-info', id),
+  verifyFiles: ids => invoke('library:verify-files', ids),
   setChat: (bookId, messages) => invoke('chat:set', bookId, messages),
   getMindMap: bookId => invoke('mindmap:get', bookId),
   setMindMap: (bookId, doc) => invoke('mindmap:set', bookId, doc),
