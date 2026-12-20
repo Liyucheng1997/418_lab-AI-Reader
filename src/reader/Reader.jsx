@@ -14,7 +14,7 @@ import TranslatePane from './TranslatePane.jsx'
 import { visibleSegments, blockTextOf, clean } from './segments.js'
 import { bookCSS, resolveTheme, colorOf, isAppDark } from './theme.js'
 import { Narrator, sentencesFromRange, splitSentences, itemsFrom } from './tts.js'
-import { applyOcrLayer, hasPdfText, usableText, ocrPageText } from './ocrLayer.js'
+import { applyOcrLayer, usableText, ocrPageText } from './ocrLayer.js'
 import SidePanel from './SidePanel.jsx'
 import SearchPanel from './SearchPanel.jsx'
 import AIPanel from './AIPanel.jsx'
@@ -57,9 +57,6 @@ export default function Reader({ book: record, start, onClose }) {
   ttsRef.current = lib.settings.tts
   useEffect(() => { narrator.current?.setRate(lib.settings.tts.rate) }, [lib.settings.tts.rate])
 
-  // ---------- OCR：扫描版、文字乱码的 PDF 在后台自动识别 ----------
-  // 打开书就开始，不用操作：先识别正在看的页，再从这里往后，最后整本书；
-  // 识别好的页铺一层透明文字，可以像普通 PDF 一样选中、复制、高亮、做笔记、朗读、搜索
   const isPdf = record.format === 'pdf'
 
   // ---------- 同一本书的其他格式：换着读、两栏对照 ----------
@@ -106,66 +103,20 @@ export default function Reader({ book: record, start, onClose }) {
     return () => { window.removeEventListener('mousemove', wake); clearTimeout(idleTimer.current) }
   }, [wake])
 
+  // 扫描版 PDF：以前内置 OCR 识别好的页铺一层透明文字（可选中、复制、高亮、朗读、搜索）；
+  // 内置识别已去掉，不再识别新页，扫描版请“转换为 EPUB”
   const ocrRef = useRef({ pages: {} })
-  const [ocr, setOcr] = useState(null) // { total, done, queued, running }
-  const ocrBusy = !!ocr && (ocr.queued > 0 || ocr.running != null)
-  const ocrPages = async (indices, front) => {
-    if (indices.length) setOcr(await window.api.ocrStart(record.id, indices, bookRef.current?.pdf?.numPages, front))
-  }
-  // 正在看的页没有可用文字、也还没识别：插到最前面
-  const ocrVisible = () => {
-    const cs = viewRef.current?.renderer.getContents?.() || []
-    ocrPages(cs.filter(c => c.doc && !hasPdfText(c.doc) && !ocrRef.current.pages[c.index]).map(c => c.index), true)
-  }
-  // 找出全书没有可用文字的页（扫描页、乱码页），从当前页往后陆续排进后台
-  const ocrWholeBook = async () => {
-    const pdf = bookRef.current?.pdf
-    if (!pdf) return
-    const n = pdf.numPages, cur = locRef.current?.index || 0
-    let batch = []
-    for (let k = 0; k < n; k++) {
-      const i = (cur + k) % n
-      if (ocrRef.current.pages[i]) continue
-      try {
-        const tc = await (await pdf.getPage(i + 1)).getTextContent()
-        if (!usableText(tc.items.map(x => x.str).join(''))) batch.push(i)
-      } catch { continue }
-      if (batch.length >= 10) { ocrPages(batch, false); batch = [] } // 边查边排，第一批马上开始
-    }
-    ocrPages(batch, false)
-  }
   useEffect(() => {
     if (!isPdf || !ready) return
     let alive = true
-    window.api.ocrGet(record.id).then(({ pages, ...st }) => {
-      if (!alive) return
-      ocrRef.current.pages = pages || {}
-      setOcr(st)
+    window.api.ocrGet(record.id).then(({ pages }) => {
+      if (!alive || !pages || !Object.keys(pages).length) return
+      ocrRef.current.pages = pages
+      setSegTick(t => t + 1) // 翻译对照可能在等这一页的文字
       redrawPdfHighlights()
-      setTimeout(() => { if (alive) { ocrVisible(); ocrWholeBook() } }, 800) // pdf.js 的文字层是异步画的
     })
-    const off = window.api.onOcrProgress(({ bookId, index, page, error, stopped, ...st }) => {
-      if (bookId !== record.id) return
-      if (page) {
-        setSegTick(t => t + 1) // 翻译对照在等这一页的文字
-        ocrRef.current.pages[index] = page
-        for (const c of viewRef.current?.renderer.getContents?.() || []) if (c.index === index && c.doc) drawPdfHighlights(c.doc, c.index)
-      }
-      if (error) console.warn(`第 ${index + 1} 页识别失败`, error)
-      setOcr(st)
-    })
-    return () => { alive = false; off() }
+    return () => { alive = false }
   }, [ready])
-  // 朗读扫描页时等它识别完；顺便把后面两页排上
-  const waitOcr = indices => new Promise(resolve => {
-    const need = indices.filter(i => !ocrRef.current.pages[i])
-    if (!need.length) return resolve()
-    const timer = setTimeout(() => { off(); resolve() }, 120000)
-    const off = window.api.onOcrProgress(() => {
-      if (need.every(i => ocrRef.current.pages[i])) { clearTimeout(timer); off(); resolve() }
-    })
-    ocrPages(need, true)
-  })
 
   // ---------- 标注持久化 ----------
   const saveAnns = useCallback(list => {
@@ -293,7 +244,6 @@ export default function Reader({ book: record, start, onClose }) {
     clearTimeout(progressTimer.current)
     progressTimer.current = setTimeout(flushProgress, 800)
     if (viewRef.current?.isFixedLayout) setTimeout(redrawPdfHighlights, 60)
-    if (isPdf) setTimeout(ocrVisible, 800) // 翻到还没识别的扫描页：优先识别（文字层是异步画的，稍等再判断）
   }
 
   // ---------- 书页内事件 ----------
@@ -668,14 +618,6 @@ export default function Reader({ book: record, start, onClose }) {
   }
   const pageItems = async () => {
     const view = viewRef.current
-    if (isPdf) {
-      // 扫描页没有文字：先识别再读
-      const cs = view.renderer.getContents?.() || []
-      if (cs.some(c => c.doc && !hasPdfText(c.doc) && !ocrRef.current.pages[c.index])) {
-        await waitOcr(cs.map(c => c.index))
-        redrawPdfHighlights()
-      }
-    }
     if (view?.isFixedLayout) {
       const out = []
       for (const c of view.renderer.getContents?.() || []) {
@@ -914,11 +856,6 @@ export default function Reader({ book: record, start, onClose }) {
         {conv && (
           <span className="ocr-status tabular" title={conv.message}>
             <span className="spinner" />转为 EPUB · {conv.status === 'running' ? `${Math.round(conv.percent || 0)}%` : conv.status === 'queued' ? '排队中' : '已暂停'}
-          </span>
-        )}
-        {ocrBusy && (
-          <span className="ocr-status tabular" title="扫描页在后台识别文字，识别好的页可以直接选中、复制">
-            <span className="spinner" />识别文字 · 还剩 {ocr.queued + (ocr.running != null ? 1 : 0)} 页
           </span>
         )}
         <span className="r-pct tabular">

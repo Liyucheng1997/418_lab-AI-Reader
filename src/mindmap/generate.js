@@ -763,7 +763,7 @@ export async function generate(record, { detail = 'normal', fresh = false, model
   let cursor = 0
   try {
     const { parts, total } = await bookText(record)
-    if (total < 200) throw new Error(record.format === 'pdf' ? '这本 PDF 取不到文字。扫描版请先打开阅读，等文字识别完成后再生成。' : '这本书里取不到文字。')
+    if (total < 200) throw new Error(record.format === 'pdf' ? '这本 PDF 取不到文字。扫描版请先“转换为 EPUB”，再用转好的 EPUB 生成。' : '这本书里取不到文字。')
     const size = DETAIL[detail]?.chunk || DETAIL.normal.chunk
     const chunks = makeChunks(parts, size, Math.min(size, FIRST_CHUNK))
     const totalLen = chunks.reduce((n, c) => n + c.text.length, 0)

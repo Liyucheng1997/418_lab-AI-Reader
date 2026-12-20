@@ -8,7 +8,7 @@ const { streamChat, listModels, subscriptionStatus } = require('./ai.cjs')
 const updater = require('./updater.cjs')
 const f5 = require('./tts.cjs')
 const edge = require('./edge-tts.cjs')
-const { OcrManager } = require('./ocr.cjs')
+const { OcrStore } = require('./ocr.cjs')
 const linked = require('./linked.cjs')
 const covers = require('./covers.cjs')
 const rec = require('./recommend.cjs')
@@ -184,7 +184,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: false },
   })
   win.once('ready-to-show', () => win.show())
-  win.on('closed', () => { ocr?.dispose(); app.quit() }) // 后台 OCR 的隐藏窗口不该让程序一直挂着
+  win.on('closed', () => app.quit())
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url)
     return { action: 'deny' }
@@ -621,10 +621,8 @@ function setupIpc() {
     return { started: pdfs.length }
   })
 
-  // PDF 文字识别：indices 为要识别的页（0 起），front 表示当前页、插队优先
-  h('ocr:get', bookId => ocr.status(bookId, true))
-  h('ocr:start', (bookId, indices, total, front) => ocr.request(bookId, `book://file/${encodeURIComponent(bookId)}`, indices, total, front))
-  h('ocr:stop', bookId => ocr.stop(bookId))
+  // 以前内置 OCR 识别好的扫描页文字（只读，不再识别新页）
+  h('ocr:get', bookId => ocr.get(bookId))
 
   h('tts:synth', text => f5.synth(store.data.settings.tts, text))
   h('tts:cancel', () => f5.cancel())
@@ -791,14 +789,7 @@ function setupProtocols() {
     const { pathname } = new URL(req.url)
     const file = path.normalize(path.join(DIST, decodeURIComponent(pathname)))
     if (!file.startsWith(DIST)) return new Response('forbidden', { status: 403 })
-    const res = await net.fetch(pathToFileURL(file).toString())
-    if (pathname === '/index.html') return res // 主窗口不做跨源隔离
-    // OCR 窗口要 crossOriginIsolated 才能多线程跑识别模型；它加载的脚本（含 Worker）也都要带 COEP
-    const headers = new Headers(res.headers)
-    headers.set('Cross-Origin-Embedder-Policy', 'require-corp')
-    headers.set('Cross-Origin-Resource-Policy', 'same-origin')
-    if (pathname === '/ocr.html') headers.set('Cross-Origin-Opener-Policy', 'same-origin')
-    return new Response(res.body, { status: res.status, headers })
+    return net.fetch(pathToFileURL(file).toString())
   })
   protocol.handle('book', async req => {
     const { host, pathname } = new URL(req.url)
@@ -810,7 +801,6 @@ function setupProtocols() {
     const res = await net.fetch(pathToFileURL(file).toString())
     const headers = new Headers(res.headers)
     headers.set('Access-Control-Allow-Origin', '*')
-    headers.set('Cross-Origin-Resource-Policy', 'cross-origin') // OCR 窗口（跨源隔离）也要能读
     return new Response(res.body, { status: res.status, headers })
   })
 }
@@ -853,11 +843,7 @@ app.whenReady().then(() => {
   COVER_DIR = path.join(LIB_DIR, 'covers')
   for (const d of [BOOK_DIR, COVER_DIR]) fs.mkdirSync(d, { recursive: true })
   store = new Store(LIB_DIR)
-  ocr = new OcrManager({
-    dir: path.join(LIB_DIR, 'ocr'),
-    pageUrl: DEV_URL ? new URL('ocr.html', DEV_URL).href : 'app://bundle/ocr.html',
-    notify: ev => { if (win && !win.isDestroyed()) win.webContents.send('ocr:progress', ev) },
-  })
+  ocr = new OcrStore({ dir: path.join(LIB_DIR, 'ocr') })
   const toWin = (ch, payload) => { if (win && !win.isDestroyed()) win.webContents.send(ch, payload) }
   converter = new Converter({
     store, deliver: deliverEpub,
@@ -877,5 +863,5 @@ app.whenReady().then(() => {
   })
 })
 
-app.on('will-quit', () => { globalShortcut.unregisterAll(); f5.stop(); ocr?.dispose(); store?.flush() })
+app.on('will-quit', () => { globalShortcut.unregisterAll(); f5.stop(); store?.flush() })
 app.on('window-all-closed', () => app.quit())

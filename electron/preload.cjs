@@ -73,14 +73,7 @@ contextBridge.exposeInMainWorld('api', {
   ttsStatus: cfg => invoke('tts:status', cfg),
   ttsPickFile: kind => invoke('tts:pick-file', kind),
 
-  ocrGet: bookId => invoke('ocr:get', bookId),
-  ocrStart: (bookId, indices, total, front) => invoke('ocr:start', bookId, indices, total, front),
-  ocrStop: bookId => invoke('ocr:stop', bookId),
-  onOcrProgress: fn => {
-    const listener = (_e, ev) => fn(ev)
-    ipcRenderer.on('ocr:progress', listener)
-    return () => ipcRenderer.removeListener('ocr:progress', listener)
-  },
+  ocrGet: bookId => invoke('ocr:get', bookId), // 以前识别好的扫描页文字（只读）
 
   // PDF 转 EPUB
   convertStatus: start => invoke('convert:status', start),
