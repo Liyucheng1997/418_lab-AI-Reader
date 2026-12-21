@@ -1,7 +1,7 @@
 // 书库操作：文件夹与图书的右键菜单、增删改
 import {
   FolderPlus, Pencil, Trash2, Download, FolderInput, BookOpen, FolderMinus,
-  FolderOpen, Info, CheckCircle2, Circle, BookMarked, Folder, FolderSync, RefreshCw, Unlink,
+  FolderOpen, Info, CheckCircle2, Circle, BookMarked, Folder, BookText, RefreshCw, Unlink, FileCog,
   CloudDownload, CloudOff, ImageDown, Network, FileOutput, Combine, Split, Columns2, Files, Heart, HeartOff, Palette, Sparkles,
 } from 'lucide-react'
 import { createElement } from 'react'
@@ -298,44 +298,91 @@ const ASK = {
   many: [['compare', '比较这几本书'], ['organize', '整理归类'], ['order', '建议阅读顺序']],
 }
 
+// 只在有内容的分组之间插入分隔线。
+function menuGroups(...groups) {
+  const items = []
+  for (const group of groups) {
+    const visible = group.filter(Boolean)
+    if (!visible.length) continue
+    if (items.length) items.push({ sep: true })
+    items.push(...visible)
+  }
+  return items
+}
+
+function readingStatusMenu(lib, books, ids) {
+  const current = books.length && books.every(b => b.status === books[0].status) ? books[0].status : null
+  const allWish = current === 'wishlist'
+  const states = [
+    { label: '未读', icon: Circle, patch: { status: 'unread', progress: 0, location: null } },
+    { label: '在读', icon: BookOpen, patch: { status: 'reading' } },
+    { label: '已读完', icon: CheckCircle2, patch: { status: 'finished', progress: 1 } },
+  ]
+  return {
+    label: '阅读状态', icon: BookMarked,
+    shortcut: allWish ? '想读' : states.find(s => s.patch.status === current)?.label,
+    children: [
+      ...states.map(({ label, icon, patch }) => ({
+        label, icon, check: patch.status === current, onClick: () => lib.updateBooks(ids, patch),
+      })),
+      { sep: true },
+      { label: allWish ? '移出心愿清单' : '加入心愿清单', icon: allWish ? HeartOff : Heart, onClick: () => toggleWishlist(lib, books) },
+    ],
+  }
+}
+
 export function bookMenu(lib, books, view, { onEdit, clearSel, onAsk }) {
-  const ids = memberIds(lib, books.map(b => b.id))
+  const selectedIds = books.map(b => b.id)
+  const ids = memberIds(lib, selectedIds)
   const one = books.length === 1 ? books[0] : null
   const fmts = one ? formatsOf(one) : []
   const pdf = fmts.find(m => m.format === 'pdf')
   const text = fmts.find(m => m.format !== 'pdf' && m.format !== 'cbz') // 可重排的那种格式（EPUB 等）
   const toConvert = convertible(books)
-  const allWish = books.every(b => b.status === 'wishlist')
   const inFolder = view.type === 'folder' && !lib.folders.find(f => f.id === view.value)?.linked
   const tree = folderTreeItems(lib.folders, f => addToFolder(lib, ids, f))
   const linked = ids.map(id => lib.books.find(b => b.id === id)).filter(b => b?.linked)
-  const all = ids.length
-  return [
-    one && { label: one.progress > 0 ? '继续阅读' : '开始阅读', icon: BookOpen, onClick: () => lib.openBook(one.id) },
-    one && onAsk && { label: '书籍介绍', icon: Sparkles, onClick: () => onAsk('intro', books) },
+  const allLinked = linked.length === ids.length
+  const convert = toConvert.length > 0 && {
+    label: one && fmts.some(m => m.format === 'epub') ? '重新转换为 EPUB' : '转换为 EPUB',
+    shortcut: !one ? `${toConvert.length} 本 PDF` : null,
+    icon: FileOutput, onClick: () => convertBooks(lib, toConvert),
+  }
+  const files = menuGroups([
+    one && { label: '在文件夹中显示', icon: FolderOpen, onClick: () => window.api.revealBook(one.id) },
+    linked.some(b => b.cloud) && { label: '下载到本地', icon: CloudDownload, onClick: () => keepLocal(lib, linked.map(b => b.id), true) },
+  ], [
+    convert,
+    !one && { label: '合并为同一本书', icon: Combine, onClick: () => mergeBooks(lib, books) },
+    fmts.length > 1 && { label: '拆分为单独的书', icon: Split, onClick: () => splitBook(lib, one) },
+  ])
+  const formatName = b => FORMAT_LABEL[b.format] || b.format.toUpperCase()
+  return menuGroups([
+    one && {
+      label: one.progress > 0 ? '继续阅读' : '开始阅读', icon: BookOpen,
+      shortcut: formatName(one) + (one.progress > 0 ? ` · ${pct(one.progress)}` : ''),
+      onClick: () => lib.openBook(one.id),
+    },
     fmts.length > 1 && {
       label: '打开方式', icon: Files,
       children: fmts.map(m => ({
-        label: `${FORMAT_LABEL[m.format] || m.format.toUpperCase()}${m.progress > 0 ? ` · 读到 ${pct(m.progress)}` : ''}`,
+        label: formatName(m), shortcut: m.progress > 0 ? pct(m.progress) : null,
         check: m.id === one.id, onClick: () => lib.openBook(m.id),
       })),
     },
-    pdf && text && { label: '对照原文阅读（两栏）', icon: Columns2, onClick: () => lib.openBook(text.id, { compare: true }) },
-    one && { label: '思维导图（人物、概念）', icon: Network, onClick: () => lib.openMindMap(one.id) },
+    pdf && text && { label: '对照阅读', icon: Columns2, onClick: () => lib.openBook(text.id, { compare: true }) },
+  ], [
+    !one && { header: `已选 ${books.length} 本书` },
+    one && onAsk && { label: '书籍介绍', icon: Info, onClick: () => onAsk('intro', books) },
+    one && { label: '思维导图', icon: Network, onClick: () => lib.openMindMap(one.id) },
     onAsk && {
       label: '问 AI', icon: Sparkles,
       children: (one ? ASK.one : ASK.many).map(([k, label]) => ({ label, onClick: () => onAsk(k, books) })),
     },
-    one && { sep: true },
-    toConvert.length > 0 && {
-      label: toConvert.length > 1 ? `转换为 EPUB（${toConvert.length} 本 PDF）` : one && fmts.some(m => m.format === 'epub') ? '重新转换为 EPUB' : '转换为 EPUB（可调字体、可复制）',
-      icon: FileOutput, onClick: () => convertBooks(lib, toConvert),
-    },
-    books.length > 1 && { label: '合并为同一本书（不同格式）', icon: Combine, onClick: () => mergeBooks(lib, books) },
-    fmts.length > 1 && { label: '拆分为单独的书', icon: Split, onClick: () => splitBook(lib, one) },
-    (toConvert.length > 0 || books.length > 1 || fmts.length > 1) && { sep: true },
+  ], [
+    readingStatusMenu(lib, books, ids),
     {
-      label: '添加 / 移动到文件夹', icon: FolderPlus,
+      label: lib.folders.some(f => f.linked) ? '添加或移动到文件夹' : '添加到文件夹', icon: FolderPlus,
       children: [
         ...tree,
         tree.length ? { sep: true } : null,
@@ -346,32 +393,30 @@ export function bookMenu(lib, books, view, { onEdit, clearSel, onAsk }) {
       label: '从当前文件夹移除', icon: FolderMinus,
       onClick: async () => { lib.setBooks(await window.api.removeFromFolder(ids, view.value)); clearSel?.() },
     },
-    { label: allWish ? '移出心愿清单' : '加入心愿清单', icon: allWish ? HeartOff : Heart, onClick: () => toggleWishlist(lib, books) },
-    {
-      label: '标记为', icon: BookMarked,
+  ], [
+    one && {
+      label: '书籍信息', icon: BookText,
       children: [
-        { label: '心愿清单（想读）', icon: Heart, onClick: () => lib.updateBooks(ids, { status: 'wishlist' }) },
-        { label: '未读', icon: Circle, onClick: () => lib.updateBooks(ids, { status: 'unread', progress: 0, location: null }) },
-        { label: '在读', icon: BookOpen, onClick: () => lib.updateBooks(ids, { status: 'reading' }) },
-        { label: '已读完', icon: CheckCircle2, onClick: () => lib.updateBooks(ids, { status: 'finished', progress: 1 }) },
+        { label: '编辑信息', icon: Pencil, onClick: () => onEdit(one) },
+        { label: '联网查找封面', icon: ImageDown, onClick: () => findCover(lib, one) },
       ],
     },
-    { sep: true },
-    one && { label: '编辑信息', icon: Info, onClick: () => onEdit(one) },
-    one && { label: '联网查找封面', icon: ImageDown, onClick: () => findCover(lib, one) },
-    one && { label: '在文件夹中显示', icon: FolderOpen, onClick: () => window.api.revealBook(one.id) },
-    linked.some(b => b.cloud) && { label: '下载到本地', icon: CloudDownload, onClick: () => keepLocal(lib, linked.map(b => b.id), true) },
-    { sep: true },
+    ...(one && files.length > 1 ? [{ label: '文件与格式', icon: FileCog, children: files }] : files),
+  ], [
     {
-      label: linked.length === all ? '删除本地副本（只留在云端）' : books.length > 1 ? `删除 ${books.length} 本书` : '删除',
-      icon: linked.length === all ? CloudOff : Trash2, danger: true,
-      disabled: linked.length === all && linked.every(b => b.cloud),
-      onClick: () => deleteBooks(lib, books.map(b => b.id), clearSel),
-    },
-    {
-      label: books.length > 1 ? `彻底删除 ${books.length} 本书（连同本地文件）` : '彻底删除（连同本地文件）',
+      label: one ? '删除' : `删除 ${books.length} 本书`,
       icon: Trash2, danger: true,
-      onClick: () => purgeBooks(lib, books.map(b => b.id), clearSel),
+      children: [
+        {
+          label: allLinked ? '删除本地副本（保留云端）' : linked.length ? '删除图书（保留原文件和云端）' : '从书库删除（保留原文件）',
+          icon: allLinked ? CloudOff : Trash2, disabled: allLinked && linked.every(b => b.cloud),
+          onClick: () => deleteBooks(lib, selectedIds, clearSel),
+        },
+        {
+          label: allLinked ? '彻底删除（含云端文件）' : linked.length ? '彻底删除（含原文件和云端）' : '彻底删除（含原文件）',
+          icon: Trash2, danger: true, onClick: () => purgeBooks(lib, selectedIds, clearSel),
+        },
+      ],
     },
-  ]
+  ])
 }

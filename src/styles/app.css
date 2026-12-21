@@ -3,15 +3,6 @@
 :root[data-theme='dark'] { --sidebar-bg: #111113; }
 :root[data-theme='dark'] .modal-msg, :root[data-theme='dark'] .confirm-msg { color: var(--text-2); }
 
-.menu-item:hover .menu-icon, .menu-item:hover .menu-shortcut { color: inherit; }
-.menu-item:hover > .menu-icon, .menu-item:hover > .menu-shortcut { color: rgba(255, 255, 255, 0.85); }
-.menu-item.open { background: var(--primary-soft); color: var(--primary); }
-.menu-item.danger { color: var(--danger); }
-.menu-item.danger:hover { background: var(--danger); color: #fff; }
-.menu-item .menu-item { color: var(--text); }
-.menu { max-width: 320px; }
-.menu-label { overflow: hidden; text-overflow: ellipsis; }
-
 .btn-ghost { background: transparent; color: var(--primary); }
 .btn-ghost:hover { background: var(--primary-soft); }
 .btn-danger { background: transparent; color: var(--danger); }
@@ -284,8 +275,6 @@
 .menu-swatch { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
 .menu-swatch.none { border: 1.5px solid var(--text-3); }
 .menu-swatch.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--text-2); }
-.menu-item:hover .menu-swatch.on { box-shadow: 0 0 0 2px var(--primary), 0 0 0 3.5px #fff; }
-.menu-item:hover .menu-swatch.none { border-color: #fff; }
 
 /* 书库 AI 助手：内容区和右侧面板并排，顶栏仍然通栏 */
 .lib-row { flex: 1; min-height: 0; display: flex; }

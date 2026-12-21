@@ -621,7 +621,7 @@ function Convert() {
       <h2>PDF 转换</h2>
       <div className="set-hint">
         把扫描版 PDF 转成可调字体、可复制做笔记的 EPUB：本机显卡跑 MinerU 识别版面和文字，Claude 找出认错的字、拆开的段落，再排成带目录的 EPUB。
-        成品保存在 PDF 同一个文件夹里，并和原书合并成一本，可以两栏对照着读。在书库里右键 PDF →“转换为 EPUB”。
+        成品保存在 PDF 同一个文件夹里，并和原书合并成一本，可以两栏对照着读。在书库里右键 PDF，选择“文件与格式” → “转换为 EPUB”。
       </div>
       <div className="set-card">
         <div className="set-row">

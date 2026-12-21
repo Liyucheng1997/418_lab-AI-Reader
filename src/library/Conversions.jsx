@@ -45,7 +45,7 @@ export default function Conversions() {
           <div className="empty">
             <FileOutput size={36} strokeWidth={1.4} className="ico" />
             <div className="big">还没有转换任务</div>
-            <div>在书库里右键一本 PDF，选“转换为 EPUB”；<br />也可以多选几本一起转，按顺序一本一本来。</div>
+            <div>在书库里右键一本 PDF，选择“文件与格式” → “转换为 EPUB”。<br />多选时，右键即可直接选择“转换为 EPUB”。</div>
           </div>
         ) : (
           <div className="conv-list">

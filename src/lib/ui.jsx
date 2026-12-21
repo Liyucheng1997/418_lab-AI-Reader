@@ -1,7 +1,7 @@
 // 全局弹层：提示、确认框、输入框、右键菜单（可多级）
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronRight, X, AlertTriangle, FolderPlus } from 'lucide-react'
+import { Check, ChevronRight, X, AlertTriangle, FolderPlus } from 'lucide-react'
 
 let host = null
 let seq = 0
@@ -126,18 +126,26 @@ function Menu({ menu, close }) {
 function MenuList({ items, x, y, close, sub }) {
   const ref = useRef()
   const [pos, setPos] = useState({ left: x, top: y, ready: false })
-  const [open, setOpen] = useState(-1)
-  const [subPos, setSubPos] = useState(null)
+  const [child, setChild] = useState(null)
+  const timer = useRef()
+  const cancelHover = () => clearTimeout(timer.current)
+  useEffect(() => cancelHover, [])
+  const showChild = (i, row) => {
+    cancelHover()
+    const r = row.getBoundingClientRect()
+    setChild({ i, x: r.right - 4, y: r.top - 5, left: r.left })
+  }
   useLayoutEffect(() => {
     const r = ref.current.getBoundingClientRect()
     let left = x, top = y
     if (left + r.width > innerWidth - 6) left = sub ? sub.left - r.width + 4 : innerWidth - r.width - 6
-    if (top + r.height > innerHeight - 6) top = Math.max(6, innerHeight - r.height - 6)
+    left = Math.max(6, left)
+    top = Math.max(6, Math.min(top, innerHeight - r.height - 6))
     setPos({ left, top, ready: true })
   }, [x, y])
   return (
     <div ref={ref} className="popover menu" style={{ left: pos.left, top: pos.top, visibility: pos.ready ? 'visible' : 'hidden' }}
-      onContextMenu={e => e.preventDefault()}>
+      onContextMenu={e => e.preventDefault()} onScroll={() => { cancelHover(); setChild(null) }}>
       {items.filter(Boolean).map((it, i) => {
         if (it.sep) return <div key={i} className="menu-sep" />
         if (it.header) return <div key={i} className="menu-header">{it.header}</div>
@@ -145,26 +153,32 @@ function MenuList({ items, x, y, close, sub }) {
         const hasSub = it.children?.length > 0
         return (
           <div key={i}
-            className={`menu-item ${it.disabled ? 'disabled' : ''} ${it.danger ? 'danger' : ''} ${open === i ? 'open' : ''}`}
+            className={`menu-item ${it.disabled ? 'disabled' : ''} ${it.danger ? 'danger' : ''} ${child?.i === i ? 'open' : ''}`}
             style={it.indent ? { paddingLeft: 6 + it.indent * 14 } : null}
             onMouseEnter={e => {
-              if (hasSub) {
-                const r = e.currentTarget.getBoundingClientRect()
-                setSubPos({ x: r.right - 4, y: r.top - 5, left: r.left })
-                setOpen(i)
-              } else setOpen(-1)
+              cancelHover()
+              if (child?.i === i) return
+              const row = e.currentTarget
+              if (hasSub && !it.disabled) timer.current = setTimeout(() => showChild(i, row), 140)
+              else setChild(null)
             }}
-            onClick={() => {
-              if (it.disabled || hasSub) return
+            onMouseLeave={cancelHover}
+            onClick={e => {
+              e.stopPropagation()
+              if (it.disabled) return
+              if (hasSub) return showChild(i, e.currentTarget)
               close()
               it.onClick?.()
             }}>
-            <span className="menu-icon">{Icon ? <Icon size={15} strokeWidth={1.75} /> : it.check ? '✓' : null}</span>
+            <span className="menu-icon">
+              {Icon ? <Icon size={15} strokeWidth={1.75} /> : it.check && <Check size={15} className="menu-check" />}
+            </span>
             <span className="menu-label">{it.label}</span>
             {it.shortcut && <span className="menu-shortcut">{it.shortcut}</span>}
-            {hasSub && <ChevronRight size={14} className="menu-shortcut" />}
-            {hasSub && open === i && subPos && (
-              <MenuList items={it.children} x={subPos.x} y={subPos.y} close={close} sub={subPos} />
+            {Icon && it.check && <Check size={15} className="menu-check" />}
+            {hasSub && <ChevronRight size={14} className="menu-arrow" />}
+            {hasSub && child?.i === i && (
+              <MenuList items={it.children} x={child.x} y={child.y} close={close} sub={child} />
             )}
           </div>
         )
