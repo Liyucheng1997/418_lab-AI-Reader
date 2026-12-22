@@ -17,7 +17,10 @@ function buildProfile(books, annotations, now = Date.now()) {
     const wish = b.status === 'wishlist'
     if (wish) score += 2
     score += Math.min(anns.length, 20) * 0.15
-    if (b.lastReadAt) score += 0.5 + 1.5 * Math.exp(-days / 60)
+    // 只是点开翻了翻的书，说明不了多少口味；真花了时间读的，读得越久越算数
+    const glanced = b.status !== 'finished' && !wish && progress < 0.02 && (b.readSec || 0) < 120
+    if (b.lastReadAt) score += (0.5 + 1.5 * Math.exp(-days / 60)) * (glanced ? 0.25 : 1)
+    score += Math.min((b.readSec || 0) / 3600, 4) * 0.4
     if (!score) continue
     const dropped = b.status !== 'finished' && !wish && b.lastReadAt && progress < 0.08 && days > 30 && !anns.length
     const title = cleanTitle(b.title) || cleanTitle(b.fileName) || b.title

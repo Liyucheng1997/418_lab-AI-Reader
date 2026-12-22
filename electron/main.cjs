@@ -3,7 +3,8 @@ const path = require('path')
 const fs = require('fs')
 const crypto = require('crypto')
 const { pathToFileURL } = require('url')
-const { Store, mergeDeep } = require('./store.cjs')
+const { Store, mergeDeep, dayKey } = require('./store.cjs')
+const { applyProgress, applyPatch } = require('./reading.cjs')
 const { streamChat, listModels, subscriptionStatus } = require('./ai.cjs')
 const updater = require('./updater.cjs')
 const f5 = require('./tts.cjs')
@@ -237,10 +238,19 @@ function setupIpc() {
     return summarize(results)
   })
   h('books:update', (ids, patch) => {
-    for (const id of [].concat(ids)) { const b = findBook(id); if (b) Object.assign(b, patch) }
+    for (const id of [].concat(ids)) { const b = findBook(id); if (b) applyPatch(b, patch) }
     store.save()
     return store.data.books
   })
+  // 阅读器报告进度和阅读时间：只改这一本，不把几千本书的记录来回传
+  h('reading:progress', (id, patch) => {
+    const b = findBook(id)
+    if (!b) return null
+    applyProgress(store.data, b, patch, now(), dayKey())
+    store.save()
+    return b
+  })
+  h('reading:days', () => store.data.reading?.days || {})
   h('books:add-to-folder', (ids, folderId) => {
     const folder = store.data.folders.find(f => f.id === folderId)
     // 拖到关联文件夹：真的把文件移过去（导入的书则放进 OneDrive 目录）；普通文件夹只是归类
@@ -341,6 +351,17 @@ function setupIpc() {
     dir: app.getPath('userData'), isDefault: path.resolve(app.getPath('userData')) === path.resolve(DEFAULT_DATA),
     library: dirSize(LIB_DIR) - dirSize(COVER_DIR), covers: dirSize(COVER_DIR), tts: dirSize(path.join(app.getPath('userData'), 'tts-cache')),
   }))
+  h('backup:list', () => store.listBackups())
+  h('backup:open', () => { fs.mkdirSync(store.backupDir, { recursive: true }); return shell.openPath(store.backupDir) })
+  h('backup:restore', name => {
+    store.restore(name)
+    store.save = store.flush = () => {} // 恢复后马上重启，别让内存里的旧数据再写回去
+    f5.stop()
+    app.relaunch()
+    app.exit(0)
+  })
+  // 启动时索引损坏、已自动恢复：告诉用户一次
+  h('backup:recovered', () => { const r = store.recovered; store.recovered = null; return r })
   h('data:open', () => shell.openPath(app.getPath('userData')))
   h('data:move', async picked => {
     if (!picked) {
@@ -872,7 +893,10 @@ app.whenReady().then(() => {
   BOOK_DIR = path.join(LIB_DIR, 'books')
   COVER_DIR = path.join(LIB_DIR, 'covers')
   for (const d of [BOOK_DIR, COVER_DIR]) fs.mkdirSync(d, { recursive: true })
-  store = new Store(LIB_DIR)
+  try { store = new Store(LIB_DIR) } catch (e) {
+    dialog.showErrorBox('打不开书库', `${e.message}\n\n为了不损坏数据，AI Reader 先退出。请稍后再打开。`)
+    return app.exit(1)
+  }
   ocr = new OcrStore({ dir: path.join(LIB_DIR, 'ocr') })
   const toWin = (ch, payload) => { if (win && !win.isDestroyed()) win.webContents.send(ch, payload) }
   converter = new Converter({

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, List, Search, Bookmark, BookmarkCheck, NotebookPen, Type, Sparkles, Volume2, Square,
-  Maximize, Minimize, ChevronLeft, ChevronRight, ChevronDown, Network, Columns2, FileOutput, Languages, FileText,
+  Maximize, Minimize, ChevronLeft, ChevronRight, ChevronDown, Network, Columns2, FileOutput, Languages, FileText, Undo2, History, X,
 } from 'lucide-react'
 import { useLib } from '../App.jsx'
 import { loadFoliate, openBookRecord } from '../lib/foliate.js'
@@ -22,6 +22,7 @@ import TypeSettings from './TypeSettings.jsx'
 import SelectionPopup from './SelectionPopup.jsx'
 import MindMap from '../mindmap/MindMap.jsx'
 import { createEdgeWheel } from './edgeWheel.js'
+import { createClock, timeLeft, durationText } from './clock.js'
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
 
@@ -89,10 +90,52 @@ export default function Reader({ book: record, start, onClose }) {
   const here = () => positionOf(locRef.current, isPdf, pageMapRef.current)
   const conv = lib.convOf(record.id) // 这本 PDF 正在转 EPUB
 
+  // ---------- 阅读计时 ----------
+  const clock = useRef(null)
+  clock.current ||= createClock()
+  const pace = useRef({ readSec: record.readSec || 0, readFrac: record.readFrac || 0 }) // 读这本书累计的时间和篇幅
+
+  // ---------- 跳转后回到原处 ----------
+  // 点目录、书内链接、搜索结果、拖进度条之后，底部留一个“回到原处”；连着跳几次，回的是最初在读的地方
+  const [back, setBack] = useState(null) // { cfi, label }
+  const backRef = useRef(null)
+  const backTimer = useRef()
+  const markJump = () => {
+    clock.current.jump()
+    setRecapTip(false)
+    const l = locRef.current
+    if (!l?.cfi || backRef.current?.show) return
+    backRef.current = { show: true, cfi: l.cfi, label: `${isFixed ? `第 ${l.index + 1} 页` : l.tocItem?.label?.trim() || '刚才的位置'} · ${pctText(l.fraction)}` }
+    setBack(backRef.current)
+    clearTimeout(backTimer.current)
+    backTimer.current = setTimeout(hideBack, 60000)
+  }
+  const hideBack = () => { clearTimeout(backTimer.current); if (backRef.current) backRef.current.show = false; setBack(null) }
+  const goBack = () => {
+    const b = backRef.current
+    if (!b) return
+    hideBack()
+    backRef.current = null
+    clock.current.jump()
+    setPopup(null)
+    viewRef.current?.goTo(b.cfi)
+  }
+  useEffect(() => () => clearTimeout(backTimer.current), [])
+
+  // 隔了几天才回来接着读：问要不要前情提要
+  const awayDays = useRef(record.lastReadAt ? Math.floor((Date.now() - record.lastReadAt) / 864e5) : 0).current
+  const [recapTip, setRecapTip] = useState(() => awayDays >= 3 && record.status !== 'finished' && record.progress >= 0.03 && record.format !== 'cbz')
+  useEffect(() => {
+    if (!recapTip || !ready) return
+    const t = setTimeout(() => setRecapTip(false), 20000)
+    return () => clearTimeout(t)
+  }, [recapTip, ready])
+
   // 专心读的时候，工具栏和进度条自己淡下去；动一下鼠标就回来（书页在 iframe 里，要另外监听）
   const [idle, setIdle] = useState(false)
   const idleTimer = useRef()
   const wake = useCallback(() => {
+    clock.current.touch()
     setIdle(false)
     clearTimeout(idleTimer.current)
     idleTimer.current = setTimeout(() => setIdle(true), 4000)
@@ -145,6 +188,7 @@ export default function Reader({ book: record, start, onClose }) {
       window.__airView = view // 便于在开发者工具里调试
       stageRef.current.append(view)
       view.addEventListener('relocate', onRelocate)
+      view.addEventListener('link', markJump) // 书里的链接、注释
       view.addEventListener('load', onLoad)
       view.addEventListener('create-overlay', e => {
         for (const a of annsRef.current) if (a.type === 'highlight' && a.index === e.detail.index) view.addAnnotation({ value: a.cfi })
@@ -179,7 +223,7 @@ export default function Reader({ book: record, start, onClose }) {
       view?.close?.()
       view?.remove()
       book?.destroy?.()
-      window.api.getLibrary().then(d => lib.setBooks(d.books))
+      lib.refreshBook(record.id)
     }
   }, [])
 
@@ -227,19 +271,29 @@ export default function Reader({ book: record, start, onClose }) {
     clearTimeout(progressTimer.current)
     const l = locRef.current
     if (!l) return
-    window.api.updateBooks(record.id, {
-      location: l.cfi, progress: l.fraction, lastReadAt: Date.now(),
-      status: l.fraction >= 0.995 ? 'finished' : 'reading',
-    })
+    const { seconds, advance } = clock.current.take()
+    pace.current.readSec += seconds
+    pace.current.readFrac += advance
+    window.api.reportReading(record.id, { location: l.cfi, fraction: l.fraction, seconds, advance })
   }
+  useEffect(() => {
+    let n = 0
+    const beat = setInterval(() => {
+      clock.current.tick({ focused: document.hasFocus(), speaking: !!narrator.current?.playing })
+      if (++n % 6 === 0) flushProgress() // 半分钟存一次，停在一页上慢慢读也算数
+    }, 5000)
+    window.addEventListener('beforeunload', flushProgress) // 直接关窗口时，最后翻的这一页也要记住
+    return () => { clearInterval(beat); window.removeEventListener('beforeunload', flushProgress) }
+  }, [])
   const onRelocate = e => {
     const d = e.detail
     const l = {
       fraction: d.fraction ?? 0, cfi: d.cfi, range: d.range,
       index: d.section?.current ?? viewRef.current?.renderer?.index ?? 0,
-      sectionTotal: d.section?.total, location: d.location, tocItem: d.tocItem, pageItem: d.pageItem,
+      sectionTotal: d.section?.total, location: d.location, tocItem: d.tocItem, pageItem: d.pageItem, time: d.time,
     }
     locRef.current = l
+    clock.current.page({ fraction: l.fraction, left: d.time?.total ?? 0 })
     setLoc(l)
     clearTimeout(progressTimer.current)
     progressTimer.current = setTimeout(flushProgress, 800)
@@ -426,6 +480,7 @@ export default function Reader({ book: record, start, onClose }) {
       return
     }
     if (mod && e.key === 't') { e.preventDefault(); togglePane('translate'); return }
+    if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); goBack(); return }
     if (e.key === 'F11') { e.preventDefault(); toggleFull(); return }
     if (typing) return
     if (e.key === 'Escape') {
@@ -602,6 +657,42 @@ export default function Reader({ book: record, start, onClose }) {
     return text.slice(start, start + limit)
   }
 
+  // 前情提要用的原文：只取当前位置之前的，后面的内容不能给 AI 看（免得剧透）
+  const getBeforeText = async limit => {
+    const view = viewRef.current, book = bookRef.current, l = locRef.current
+    if (!view || !l) return ''
+    const parts = []
+    let total = 0
+    const add = t => { t = t.trim(); if (t) { parts.unshift(t); total += t.length } }
+    if (view.isFixedLayout) {
+      for (let i = l.index - 1; i >= 0 && total < limit && l.index - i <= 40; i--) {
+        const t = await pdfPageText(i)
+        if (t) add(`[第 ${i + 1} 页]\n${t}`)
+      }
+    } else {
+      const tidy = s => s.replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n')
+      const doc = l.range?.startContainer?.ownerDocument
+      if (doc?.body) {
+        const r = doc.createRange()
+        r.setStart(doc.body, 0)
+        r.setEnd(l.range.startContainer, l.range.startOffset)
+        add(tidy(r.toString()))
+      }
+      for (let i = l.index - 1; i >= 0 && total < limit; i--) {
+        const s = book.sections[i]
+        if (s.linear === 'no' || !s.createDocument) continue
+        const d = await s.createDocument()
+        add(tidy(d.body?.textContent || ''))
+      }
+    }
+    return parts.join('\n\n').slice(-limit)
+  }
+  const askRecap = () => {
+    setRecapTip(false)
+    setRight('ai')
+    setAiRequest({ id: uid(), action: 'recap' })
+  }
+
   // ---------- 朗读 ----------
   // ---------- 朗读内容来源 ----------
   // 可重排的书（EPUB/TXT/MOBI…）按章连续朗读，页面跟着正在读的句子翻，翻页不停顿；
@@ -739,11 +830,14 @@ export default function Reader({ book: record, start, onClose }) {
 
   const goTo = async target => {
     setPopup(null)
+    markJump()
     await viewRef.current?.goTo(target)
   }
 
   const pct = loc ? Math.round((scrub ?? loc.fraction) * 1000) / 10 : 0
   const title = record.title
+  const left_ = useMemo(() => timeLeft(pace.current, loc), [loc])
+  const release = () => { if (scrub != null) { markJump(); viewRef.current?.goToFraction(scrub); setScrub(null) } }
   const mainPos = useMemo(() => positionOf(loc, isPdf, pageMapRef.current), [loc])
   // 换一种格式接着读：跳到现在读到的位置
   const switchTo = (m, pos = here(), extra) => lib.openBook(m.id, { ...pos, ...extra })
@@ -819,6 +913,14 @@ export default function Reader({ book: record, start, onClose }) {
               <button className="turn next" onClick={() => viewRef.current.goRight()}><ChevronRight size={22} /></button>
             </>
           )}
+          {ready && (back || recapTip) && (
+            <div className="r-tip" key={back ? 'back' : 'recap'}>
+              {back
+                ? <button className="go" title="Alt + ←" onClick={goBack}><Undo2 size={14} strokeWidth={2} />回到 <span className="w">{back.label}</span></button>
+                : <button className="go" title="让 AI 按你读过的部分回顾一下，不会剧透" onClick={askRecap}><History size={14} strokeWidth={2} />隔了 {awayDays} 天，先看前情提要？</button>}
+              <button className="x" title="不用了" onClick={() => back ? hideBack() : setRecapTip(false)}><X size={13} /></button>
+            </div>
+          )}
           {typeOpen && <TypeSettings isFixed={isFixed} onClose={() => setTypeOpen(false)} />}
         </div>
         {cmp === 'translate' && (
@@ -831,7 +933,7 @@ export default function Reader({ book: record, start, onClose }) {
           <ComparePane key={counterpart.id} record={counterpart} position={mainPos} mainExact={isPdf || !!pageMapRef.current} rs={rs} appDark={appDark}
             modes={paneModes} setMode={setCmp}
             width={cmpWidth} setWidth={setCmpWidth}
-            onLocate={pos => goToPosition(viewRef.current, isPdf, pageMapRef.current, pos)}
+            onLocate={pos => { markJump(); goToPosition(viewRef.current, isPdf, pageMapRef.current, pos) }}
             onSwitch={pos => switchTo(counterpart, pos || here(), { compare: true })}
             onClose={() => setCmp(null)} />
         )}
@@ -840,7 +942,7 @@ export default function Reader({ book: record, start, onClose }) {
             ocrText={i => ocrPageText(ocrRef.current.pages?.[i])} />
         )}
         {right === 'ai' && (
-          <AIPanel record={record} request={aiRequest} onRequestHandled={() => setAiRequest(null)} getPageText={getPageText} getChapterText={getChapterText}
+          <AIPanel record={record} request={aiRequest} onRequestHandled={() => setAiRequest(null)} getPageText={getPageText} getChapterText={getChapterText} getBeforeText={getBeforeText}
             chapter={loc?.tocItem?.label} onSaveNote={saveAINote} onClose={() => setRight(null)} />
         )}
       </div>
@@ -851,8 +953,7 @@ export default function Reader({ book: record, start, onClose }) {
           value={scrub ?? loc?.fraction ?? 0}
           style={{ '--p': `${(scrub ?? loc?.fraction ?? 0) * 100}%` }}
           onChange={e => setScrub(+e.target.value)}
-          onPointerUp={() => { if (scrub != null) { viewRef.current?.goToFraction(scrub); setScrub(null) } }}
-          onKeyUp={() => { if (scrub != null) { viewRef.current?.goToFraction(scrub); setScrub(null) } }} />
+          onPointerUp={release} onKeyUp={release} />
         {conv && (
           <span className="ocr-status tabular" title={conv.message}>
             <span className="spinner" />转为 EPUB · {conv.status === 'running' ? `${Math.round(conv.percent || 0)}%` : conv.status === 'queued' ? '排队中' : '已暂停'}
@@ -862,6 +963,11 @@ export default function Reader({ book: record, start, onClose }) {
           {isFixed && loc ? `${loc.index + 1} / ${loc.sectionTotal ?? '?'} 页 · ` : mainPos?.page ? `原书第 ${mainPos.page} 页 · ` : loc?.location ? `${loc.location.current + 1} / ${loc.location.total} · ` : ''}
           {pct}%
         </span>
+        {left_?.book >= 1 && (
+          <span className="r-left tabular" title={`按你读这本书的速度估计，读完全书还要约 ${durationText(left_.book)}`}>
+            {!isFixed && left_.section != null ? `本章${left_.section < 1 ? '' : '约'}剩${durationText(left_.section).replace(/^(?=\d)/, ' ')}` : `约 ${durationText(left_.book)}读完`}
+          </span>
+        )}
       </footer>
 
       {mindOpen && (

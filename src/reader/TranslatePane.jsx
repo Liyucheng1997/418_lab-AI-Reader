@@ -96,6 +96,7 @@ export default function TranslatePane({
     const res = await window.api.aiChat(reqId, { system, messages: [{ role: 'user', content }], subModel: ai.translateModel || undefined })
     off()
     cancelAnimationFrame(frame)
+    text = res.text ?? text // 最后几段流式文字可能比“完成”到得还晚，以返回的全文为准
     const mine = running.current === job
     // 被打断（翻页了）时最后一段可能只译了一半，不存；正常结束则全部存下
     absorb(res.ok && !res.aborted)
@@ -199,7 +200,7 @@ export default function TranslatePane({
     const res = await window.api.aiChat(reqId, { system, messages: [{ role: 'user', content: user }], subModel: ai.translateModel || undefined })
     off()
     if (lookupReq.current === reqId) lookupReq.current = null
-    if (alive.current) setCards(c => c.map(x => x.id === q.id ? { ...x, pending: false, error: res.ok ? null : res.error } : x))
+    if (alive.current) setCards(c => c.map(x => x.id === q.id ? { ...x, content: res.text ?? x.content, pending: false, error: res.ok ? null : res.error } : x))
   }
   const card = cards[cur]
 

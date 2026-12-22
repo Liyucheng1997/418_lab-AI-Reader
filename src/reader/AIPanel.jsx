@@ -9,6 +9,7 @@ import { aiReady, aiLabel } from '../lib/ai.js'
 const uid = () => Math.random().toString(36).slice(2, 10)
 
 const QUICK = [
+  ['recap', '前情提要'],
   ['summary', '总结本章'],
   ['page', '讲解本页'],
   ['concepts', '关键概念'],
@@ -20,16 +21,17 @@ function prompts(lang) {
     explain: q => `请解释下面这段文字：它是什么意思、在上下文中起什么作用；如果涉及术语、典故、人物或背景知识，也一并说明。\n\n「${q}」`,
     translate: q => `请把下面这段文字翻译成${lang}。先给出通顺的译文，再简要说明值得注意的词句和译法。\n\n「${q}」`,
     summary: () => '请总结本章内容：先用 3~6 条要点概括，再写一段 200 字以内的概述。',
+    recap: () => '我隔了一段时间才回来接着读这本书。请根据提供的原文（都是我已经读过的部分）做一个前情提要：先用两三句话说清楚目前讲到了哪里，再用 3~6 条要点回顾重要的情节、人物关系，或者论点和论证思路，最后一句话说明我接下来该留意什么线索或问题。只讲已经读过的内容，不要提及或暗示后面的内容，即使你知道这本书。',
     page: () => '请讲解我正在读的这一页：梳理要点，解释其中难懂的地方。',
     concepts: () => '列出本章出现的关键概念、人物或术语，并逐一简要解释。',
     questions: () => '根据本章内容，提出 5 个能帮助我深入思考的问题，每个附一句思考提示。',
   }
 }
-const LABEL = { explain: 'AI 解释', translate: '翻译', summary: '总结本章', page: '讲解本页', concepts: '关键概念', questions: '思考题' }
+const LABEL = { recap: '前情提要', explain: 'AI 解释', translate: '翻译', summary: '总结本章', page: '讲解本页', concepts: '关键概念', questions: '思考题' }
 
 const md = text => DOMPurify.sanitize(marked.parse(text || '', { breaks: true }))
 
-export default function AIPanel({ record, request, onRequestHandled, getPageText, getChapterText, chapter, onSaveNote, onClose }) {
+export default function AIPanel({ record, request, onRequestHandled, getPageText, getChapterText, getBeforeText, chapter, onSaveNote, onClose }) {
   const lib = useLib()
   const ai = lib.settings.ai
   const [msgs, setMsgs] = useState([])
@@ -63,7 +65,7 @@ export default function AIPanel({ record, request, onRequestHandled, getPageText
     if (!loaded || !request || handled.current === request.id) return
     handled.current = request.id
     onRequestHandled()
-    const q = { text: request.text, cfi: request.cfi, index: request.index }
+    const q = request.text ? { text: request.text, cfi: request.cfi, index: request.index } : null
     if (!aiReady(ai)) { setQuote(q); return }
     send({ action: request.action, quote: q })
   }, [request, loaded])
@@ -72,6 +74,7 @@ export default function AIPanel({ record, request, onRequestHandled, getPageText
 
   async function buildContext(action) {
     const mode = action === 'page' ? 'page' : ['summary', 'concepts', 'questions'].includes(action) ? 'chapter' : ctxMode
+    if (action === 'recap') return { text: await getBeforeText(ai.contextChars), label: '当前位置之前，已经读过的部分' }
     if (mode === 'none') return { text: '', label: '' }
     if (mode === 'page') return { text: (await getPageText()).slice(0, ai.contextChars), label: '当前页' }
     return { text: await getChapterText(ai.contextChars), label: chapter ? `本章：${chapter}` : '本章' }
@@ -88,6 +91,11 @@ export default function AIPanel({ record, request, onRequestHandled, getPageText
     requestAnimationFrame(() => { if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight })
 
     const ctx = await buildContext(action)
+    if (action === 'recap' && ctx.text.length < 200) { // 刚开头，没有“前情”可讲
+      setMsgs(m => m.filter(x => x !== user && x !== asst))
+      toast('才刚开始读，还没有前情可以回顾')
+      return
+    }
     const system = [
       `你是「AI Reader」里的阅读助手，正在陪用户阅读《${record.title}》${record.author ? `（作者：${record.author}）` : ''}。`,
       '默认用简体中文回答（翻译任务或用户另有要求除外）。讲解要准确、具体、有条理，可以使用 Markdown 小标题和列表，但不要冗长。',
@@ -104,10 +112,10 @@ export default function AIPanel({ record, request, onRequestHandled, getPageText
       if (id === reqId) setMsgs(m => m.map(x => x.id === asst.id ? { ...x, content: x.content + t } : x))
     })
     const res = await window.api.aiChat(reqId, { system, messages: history.map(m => ({ role: m.role, content: m.content })) })
-    off()
+    off() // 最后几段流式文字可能比“完成”到得还晚，以返回的全文为准
     setBusy(null)
     setMsgs(m => {
-      const next = m.map(x => x.id === asst.id ? { ...x, pending: false, error: res.ok ? null : res.error, stopped: res.aborted } : x)
+      const next = m.map(x => x.id === asst.id ? { ...x, content: res.text ?? x.content, pending: false, error: res.ok ? null : res.error, stopped: res.aborted } : x)
       persist(next)
       return next
     })
@@ -156,12 +164,12 @@ export default function AIPanel({ record, request, onRequestHandled, getPageText
             <button className="btn btn-primary" onClick={() => lib.openSettings('ai')}>打开 AI 设置</button>
           </div>
         )}
-        {aiReady(ai) && !msgs.length && (
+        {aiReady(ai) && loaded && !msgs.length && (
           <div className="ai-welcome">
             <div className="hello">读到哪里，问到哪里。</div>
             <div className="muted">选中书中文字可以直接让我解释或翻译；也可以试试：</div>
             <div className="quick-grid">
-              {QUICK.map(([k, l]) => <button key={k} className="quick-card" onClick={() => send({ action: k })}>{l}</button>)}
+              {QUICK.map(([k, l]) => <button key={k} className={`quick-card ${k === 'recap' ? 'wide' : ''}`} onClick={() => send({ action: k })}>{l}</button>)}
             </div>
           </div>
         )}

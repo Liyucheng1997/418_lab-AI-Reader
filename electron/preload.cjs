@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('api', {
 
   importDialog: (folderId, kind) => invoke('books:import-dialog', folderId, kind),
   importPaths: (paths, folderId) => invoke('books:import-paths', paths, folderId),
+  reportReading: (id, patch) => invoke('reading:progress', id, patch),
+  readingDays: () => invoke('reading:days'),
   updateBooks: (ids, patch) => invoke('books:update', ids, patch),
   addToFolder: (ids, folderId) => invoke('books:add-to-folder', ids, folderId),
   removeFromFolder: (ids, folderId) => invoke('books:remove-from-folder', ids, folderId),
@@ -25,6 +27,10 @@ contextBridge.exposeInMainWorld('api', {
   onBookUpdated: fn => ipcRenderer.on('book:updated', (_e, book) => fn(book)),
   dataInfo: () => invoke('data:info'),
   moveData: target => invoke('data:move', target),
+  backupList: () => invoke('backup:list'),
+  backupOpen: () => invoke('backup:open'),
+  backupRestore: name => invoke('backup:restore', name),
+  backupRecovered: () => invoke('backup:recovered'),
   openDataDir: () => invoke('data:open'),
 
   linkedList: () => invoke('linked:list'),

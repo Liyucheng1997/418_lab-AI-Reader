@@ -244,3 +244,16 @@
 .tr-lookup-head .n { font-size: 11px; }
 .tr-lookup .msg-actions { margin-top: 6px; }
 .tr-lookup .msg-actions { opacity: 1; }
+
+/* 底部的小提示：回到原处、前情提要 */
+.r-tip { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 20; max-width: calc(100% - 40px); display: flex; align-items: center; padding: 4px; border-radius: 99px; background: var(--panel); color: var(--text); box-shadow: var(--shadow-pop); animation: tipIn 0.28s var(--ease-out); }
+@keyframes tipIn { from { opacity: 0; transform: translate(-50%, 10px); } }
+.r-tip button { border: 0; background: transparent; border-radius: 99px; display: inline-flex; align-items: center; height: 30px; transition: background 0.15s; }
+.r-tip button:hover { background: var(--hover); }
+.r-tip .go { gap: 7px; padding: 0 12px; min-width: 0; font-weight: 500; white-space: nowrap; }
+.r-tip .go svg { color: var(--primary); flex-shrink: 0; }
+.r-tip .w { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
+.r-tip .x { width: 30px; justify-content: center; color: var(--text-3); flex-shrink: 0; }
+.r-left { font-size: 12.5px; color: var(--text-3); white-space: nowrap; }
+.r-left::before { content: '·'; margin: 0 10px 0 -6px; }
+.quick-card.wide { grid-column: 1 / -1; }

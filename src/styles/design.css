@@ -152,3 +152,45 @@
 @media (prefers-reduced-motion: reduce) {
   .logo-mark .spark, .now-eyebrow .pulse, .ai-btn::after, .btn-primary.glow::after, .tr-card.busy .cmp-head::after { animation: none; }
 }
+
+/* ---------- 阅读足迹 ---------- */
+:root { --heat-0: #e3e9f2; --heat-1: #b6d5f8; --heat-2: #6aabf1; --heat-3: #2370cd; --heat-4: #0f4a96; }
+:root[data-theme='dark'] { --heat-0: #2c2c2e; --heat-1: #0f4a96; --heat-2: #1b64be; --heat-3: #338ced; --heat-4: #9dc8f7; }
+.fp-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; max-width: 980px; margin-bottom: 16px; }
+.fp-tile, .fp-card { background: var(--panel); border-radius: var(--r-lg); box-shadow: var(--shadow-card); }
+.fp-tile { padding: 16px 18px; min-height: 96px; display: flex; flex-direction: column; }
+.fp-tile .l { font-size: 12.5px; color: var(--text-2); }
+.fp-tile b { margin-top: 6px; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
+.fp-tile .s { margin-top: 3px; font-size: 12px; color: var(--text-3); }
+.fp-card { max-width: 980px; padding: 18px 20px; margin-bottom: 16px; }
+.fp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; margin-bottom: 10px; }
+.fp-head .h { font-family: var(--serif); font-size: 17px; font-weight: 600; }
+.fp-head .hint { font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.fp-cal { display: flex; }
+.fp-week, .fp-wd { display: flex; flex-direction: column; }
+.fp-week { flex: 1; max-width: 40px; min-width: 0; }
+.fp-week i, .fp-wd i { height: 18px; font-style: normal; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: visible; }
+.fp-wd { width: 24px; flex-shrink: 0; }
+.fp-wd span { flex: 1; display: flex; align-items: center; font-size: 11px; color: var(--text-3); }
+.fp-day { border-radius: 5px; background: var(--heat-0); }
+.fp-week .fp-day { aspect-ratio: 1; background-clip: content-box; padding: 1.5px; border-radius: 6px; }
+.fp-day.l1 { background-color: var(--heat-1); } .fp-day.l2 { background-color: var(--heat-2); } .fp-day.l3 { background-color: var(--heat-3); } .fp-day.l4 { background-color: var(--heat-4); }
+.fp-day.none { visibility: hidden; }
+.fp-week .fp-day.today, .fp-week .fp-day:hover { box-shadow: inset 0 0 0 1.5px var(--text-2); }
+.fp-legend { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 10px; font-size: 11.5px; color: var(--text-3); }
+.fp-legend .fp-day { width: 12px; height: 12px; border-radius: 3px; }
+.fp-legend .fp-day:first-child { margin-left: 5px; } .fp-legend .fp-day:last-child { margin-right: 5px; }
+.fp-row { display: flex; align-items: center; gap: 14px; padding: 9px 8px; margin: 0 -8px; border-radius: 12px; }
+.fp-row.link:hover { background: var(--panel-2); }
+.fp-row .mini-cover { width: 30px; height: 42px; flex-shrink: 0; border-radius: 2px 4px 4px 2px; overflow: hidden; background: var(--fill); display: flex; align-items: center; justify-content: center; font-size: 9px; font-weight: 600; color: var(--text-3); }
+.fp-row .mini-cover img { width: 100%; height: 100%; object-fit: cover; }
+.fp-row .m { flex: 1; min-width: 0; }
+.fp-row .t { font-size: 13.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-row .track { margin-top: 7px; height: 6px; }
+.fp-row .track i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--primary); }
+.fp-row .v { width: 150px; flex-shrink: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.fp-row .v b { display: block; font-size: 13.5px; font-weight: 600; }
+.fp-row .v span { font-size: 12px; color: var(--text-3); }
+.fp-empty { padding: 34px 0 26px; display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--text-3); }
+.glance-bar { display: flex; align-items: center; gap: 10px; width: fit-content; max-width: 100%; margin-bottom: 22px; padding: 7px 8px 7px 16px; border-radius: 99px; background: var(--panel); box-shadow: var(--shadow-card); color: var(--text-2); font-size: 13px; }
+.glance-bar svg { color: var(--primary); flex-shrink: 0; }

@@ -95,7 +95,7 @@ function Dialog({ d, close }) {
             placeholder={d.placeholder} onChange={e => setValue(e.target.value)} />
         )}
         <div className="confirm-actions">
-          <button className="btn" onClick={() => done(false)}>取消</button>
+          {!d.info && <button className="btn" onClick={() => done(false)}>取消</button>}
           <button autoFocus={d.kind !== 'prompt'} className={`btn ${d.danger ? 'btn-danger-solid' : 'btn-primary'}`} onClick={() => done(true)}>
             {d.okText || '确定'}
           </button>

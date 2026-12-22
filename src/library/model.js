@@ -30,6 +30,7 @@ function makeWork(members) {
     cover: covered?.cover || 0,
     coverId: covered?.id,
     folders: [...new Set(formats.flatMap(m => m.folders))],
+    readSec: formats.reduce((n, m) => n + (m.readSec || 0), 0),
     addedAt: Math.max(...formats.map(m => m.addedAt)),
     cloud: formats.every(m => m.cloud),
     linked: primary.linked || formats.find(m => m.linked)?.linked,
@@ -59,6 +60,11 @@ export function groupBooks(books) {
   }
   return { works, byId }
 }
+
+// 真的在读（“继续阅读”里只放这些）：累计读过两分钟，或已经读进去一段；只点开翻了翻的不算
+export const isReading = b => b.status === 'reading' && ((b.readSec || 0) >= 120 || b.progress >= 0.02)
+// 标着“在读”、其实只翻了个开头的书（以前点开就会变成在读）
+export const isGlanced = b => b.status === 'reading' && (b.readSec || 0) < 120 && (b.progress || 0) < 0.05
 
 export const formatsOf = b => b.formats || [b]
 export const formatLabel = b => [...new Set(formatsOf(b).map(m => FORMAT_LABEL[m.format] || m.format.toUpperCase()))].join(' · ')

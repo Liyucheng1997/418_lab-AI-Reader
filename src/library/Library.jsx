@@ -1,17 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Search, LayoutGrid, List, Plus, ChevronDown, FolderInput, Download, Folder, ChevronRight,
   BookOpen, Heart, Check, X, FolderPlus, Trash2, Library as LibIcon, Cloud, HardDrive, FolderSync, FileOutput, Columns2, Network, Sparkles,
 } from 'lucide-react'
 import { useLib } from '../App.jsx'
-import { openMenu, Modal } from '../lib/ui.jsx'
+import { openMenu, Modal, confirmDialog, toast } from '../lib/ui.jsx'
 import { coverURL } from '../lib/foliate.js'
 import Sidebar from './Sidebar.jsx'
 import Discover from './Discover.jsx'
 import Conversions from './Conversions.jsx'
+import Footprint from './Footprint.jsx'
 import LibraryAssistant from './LibraryAssistant.jsx'
 import {
-  filterBooks, sortBooks, folderPath, childrenOf, countIn, formatLabel, formatsOf, formatDate, pct,
+  filterBooks, sortBooks, folderPath, childrenOf, countIn, formatLabel, formatsOf, formatDate, pct, isReading, isGlanced,
 } from './model.js'
 import { bookMenu, folderMenu, newFolder, folderTreeItems, addToFolder, deleteBooks, purgeBooks, toggleWishlist, linkFolder, convertBooks, convertible } from './actions.js'
 import { drag, startBookDrag, endDrag, hasFiles } from './dnd.js'
@@ -19,6 +20,10 @@ import { drag, startBookDrag, endDrag, hasFiles } from './dnd.js'
 const VIEW_TITLE = { all: '全部图书', recent: '最近阅读', unfiled: '未分类', assistant: '管家选书' }
 const STATUS_TITLE = { wishlist: '心愿清单', reading: '在读', finished: '已读完' }
 const CONV_SHORT = { queued: '排队中', paused: '已暂停', error: '转换出错', canceled: '已取消', done: '正在保存' }
+// 读完一本书回到书库，还停在原来的地方：搜索词和滚动位置（视图另外记在 sessionStorage）
+const kept = { key: '', query: '', top: 0 }
+const viewKey = v => JSON.stringify([v.type, v.value, v.ids])
+
 const SORTS = [['lastRead', '最近阅读'], ['added', '添加时间'], ['title', '书名'], ['author', '作者'], ['progress', '阅读进度']]
 
 export default function Library() {
@@ -28,7 +33,8 @@ export default function Library() {
   const [view, setViewRaw] = useState(() => {
     try { return JSON.parse(sessionStorage.getItem('lib-view')) || { type: 'all' } } catch { return { type: 'all' } }
   })
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(kept.query)
+  const q = useDeferredValue(query) // 输入框马上响应，几千本书的筛选稍后跟上
   const [sel, setSel] = useState([])
   const [anchor, setAnchor] = useState(null)
   const [fileDrop, setFileDrop] = useState(false)
@@ -39,7 +45,7 @@ export default function Library() {
   const setAiOpen = v => { setAiOpenRaw(v); localStorage.setItem('lib-ai-open', v ? '1' : '0') }
   const askAI = (kind, works) => { setAiOpen(true); setAiRequest({ id: Math.random(), kind, works }) }
 
-  const setView = v => { setViewRaw(v); setSel([]); sessionStorage.setItem('lib-view', JSON.stringify(v)) }
+  const setView = useCallback(v => { setViewRaw(v); setSel([]); sessionStorage.setItem('lib-view', JSON.stringify(v)) }, [])
   const showWorks = works => {
     const back = view.type === 'assistant' ? view.back : { view, query }
     setQuery('')
@@ -50,10 +56,11 @@ export default function Library() {
   }, [folders])
 
   const list = useMemo(
-    () => sortBooks(filterBooks(books, folders, view, { query, showSub: settings.showSubfolderItems }), settings.sort, view),
-    [books, folders, view, query, settings.sort, settings.showSubfolderItems],
+    () => sortBooks(filterBooks(books, folders, view, { query: q, showSub: settings.showSubfolderItems }), settings.sort, view),
+    [books, folders, view, q, settings.sort, settings.showSubfolderItems],
   )
-  const selBooks = list.filter(b => sel.includes(b.id))
+  const selSet = useMemo(() => new Set(sel), [sel])
+  const selBooks = useMemo(() => list.filter(b => selSet.has(b.id)), [list, selSet])
 
   useEffect(() => {
     const k = e => {
@@ -94,9 +101,34 @@ export default function Library() {
     setView(f ? { type: 'folder', value: f } : { type: 'all' })
     setSel([work.id])
     setAnchor(work.id)
-    setTimeout(() => document.querySelector(`[data-book="${CSS.escape(work.id)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 80)
+    setReveal(work.id)
+    setTimeout(() => document.querySelector(`[data-book="${CSS.escape(work.id)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 160)
   }
   const onBookDragStart = (e, book) => startBookDrag(e, sel.includes(book.id) ? sel : [book.id])
+
+  // 卡片只在自己的书、选中状态、转换进度变了时才重画，所以事件处理函数要保持不变
+  const live = useRef()
+  live.current = { onBookClick, onBookContext, onBookDragStart }
+  const on = useRef({
+    click: (e, b) => live.current.onBookClick(e, b),
+    context: (e, b) => live.current.onBookContext(e, b),
+    drag: (e, b) => live.current.onBookDragStart(e, b),
+  }).current
+
+  // ---------- 几千本书：先画看得见的，往下滚再接着画 ----------
+  const bodyRef = useRef()
+  const [reveal, setReveal] = useState(null) // “在书库中定位”的书：至少画到它为止
+  const listKey = viewKey(view) + '|' + q + '|' + settings.sort + '|' + settings.view
+  const grow = useGrow(list.length, listKey, bodyRef, reveal ? list.findIndex(b => b.id === reveal) + 1 : 0)
+  const shown = grow.count < list.length ? list.slice(0, grow.count) : list
+  useLayoutEffect(() => {
+    const el = bodyRef.current
+    if (!el) return
+    if (kept.key === listKey) el.scrollTop = kept.top
+    else kept.top = 0
+    kept.key = listKey
+    kept.query = q
+  }, [listKey])
 
   // ---------- 标题 ----------
   let title = VIEW_TITLE[view.type], crumbs = []
@@ -109,9 +141,20 @@ export default function Library() {
   else if (view.type === 'storage') title = view.value === 'cloud' ? '仅在云端' : '本地'
   const subfolders = view.type === 'folder' ? childrenOf(folders, view.value) : []
   // “全部图书”顶上的继续阅读：最近在读、还没读完的几本
-  const reading = useMemo(() => view.type === 'all' && !query
-    ? books.filter(b => b.lastReadAt > 0 && b.status !== 'finished').sort((a, b) => b.lastReadAt - a.lastReadAt).slice(0, 5)
-    : [], [books, view, query])
+  const reading = useMemo(() => view.type === 'all' && !q
+    ? books.filter(b => b.lastReadAt > 0 && isReading(b)).sort((a, b) => b.lastReadAt - a.lastReadAt).slice(0, 5)
+    : [], [books, view, q])
+  const glanced = useMemo(() => view.type === 'status' && view.value === 'reading' && !q ? books.filter(isGlanced) : [], [books, view, q])
+  const tidyGlanced = async () => {
+    const ok = await confirmDialog({
+      title: `把这 ${glanced.length} 本移出“在读”？`,
+      message: '它们只翻了个开头（进度不到 5%）。\n改回未读，翻到的位置还留着，真正读起来会自动回到“在读”。',
+      okText: '移出在读', icon: BookOpen,
+    })
+    if (!ok) return
+    await lib.updateBooks(glanced.flatMap(b => formatsOf(b).filter(m => m.status === 'reading').map(m => m.id)), { status: 'unread' })
+    toast(`已移出 ${glanced.length} 本`, 'success')
+  }
   const currentFolder = view.type === 'folder' ? view.value : null
 
   const importMenu = e => {
@@ -165,7 +208,7 @@ export default function Library() {
         <div className="lib-row">
         <div className="lib-col">
 
-        {view.type === 'discover' ? <Discover /> : view.type === 'convert' ? <Conversions /> : <>
+        {view.type === 'discover' ? <Discover /> : view.type === 'convert' ? <Conversions /> : view.type === 'footprint' ? <Footprint /> : <>
         <div className="lib-head">
           <div className="titles">
             <div className="crumbs">
@@ -205,30 +248,32 @@ export default function Library() {
           </div>
         </div>
 
-        <div className="lib-body" key={view.type === 'assistant' ? view.ids.join(',') : 'library'} onClick={e => { if (e.target === e.currentTarget) setSel([]) }}>
+        <div className="lib-body" ref={bodyRef} key={listKey} onScroll={e => { kept.top = e.currentTarget.scrollTop; grow.check() }} onClick={e => { if (e.target === e.currentTarget) setSel([]) }}>
           {subfolders.length > 0 && (
             <div className="subfolders">
               {subfolders.map(f => <FolderChip key={f.id} folder={f} setView={setView} />)}
             </div>
           )}
           {reading.length > 0 && <ReadingNow books={reading} />}
+          {glanced.length > 0 && (
+            <div className="glance-bar"><BookOpen size={15} strokeWidth={1.75} /><span>其中 {glanced.length} 本只翻了个开头，进度不到 5%</span><button className="btn btn-sm" onClick={tidyGlanced}>移出在读</button></div>
+          )}
           {reading.length > 0 && list.length > 0 && (
             <div className="shelf-head"><span className="h">书架</span><span className="n">{list.length} 本</span></div>
           )}
           {list.length === 0 ? (
-            <Empty view={view} query={query} currentFolder={currentFolder} />
+            <Empty view={view} query={q} currentFolder={currentFolder} />
           ) : settings.view === 'grid' ? (
-            <div className="grid">
-              {list.map((b, i) => (
-                <BookCard key={b.id} book={b} index={i} selected={sel.includes(b.id)}
-                  onClick={e => onBookClick(e, b)} onContextMenu={e => onBookContext(e, b)}
-                  onDragStart={e => onBookDragStart(e, b)} />
+            <div className="grid" data-grow>
+              {shown.map((b, i) => (
+                <BookCard key={b.id} book={b} index={i} selected={selSet.has(b.id)} on={on}
+                  conv={lib.conversions.length ? formatsOf(b).map(m => lib.convOf(m.id)).find(Boolean) : undefined} />
               ))}
             </div>
           ) : (
-            <BookList list={list} sel={sel} onClick={onBookClick} onContextMenu={onBookContext}
-              onDragStart={onBookDragStart} sort={settings.sort} setSort={s => lib.updateSettings({ sort: s })} />
+            <BookList list={shown} selSet={selSet} on={on} sort={settings.sort} setSort={s => lib.updateSettings({ sort: s })} />
           )}
+          {grow.pad > 0 && <div style={{ height: grow.pad }} />}
         </div>
 
         {sel.length > 0 && (
@@ -262,6 +307,30 @@ export default function Library() {
       {editing && <EditBook book={editing} onClose={() => setEditing(null)} />}
     </>
   )
+}
+
+// 列表只渲染前 count 个，滚到哪画到哪；没画的部分用等高的空白占位（pad），滚动条长度不变，可以直接拖到底
+const STEP = 90
+function useGrow(total, key, bodyRef, atLeast) {
+  const [state, setState] = useState({ key: '', count: STEP, pad: 0 })
+  // 刚回到这个列表、之前滚到过下面：先多画一些，再恢复滚动位置（卡片每行至少约 250 像素高、最多 12 列）
+  const start = kept.key === key && kept.top ? STEP + Math.ceil(kept.top / 56) * (kept.grid ? 3 : 1) : STEP
+  const count = Math.min(total, Math.max(state.key === key ? state.count : start, atLeast ? atLeast + STEP : 0))
+  const pad = state.key === key && count < total ? state.pad : 0
+  const measure = () => {
+    const body = bodyRef.current, box = body?.querySelector('[data-grow]')
+    if (!box) return
+    const cols = box.classList.contains('grid') ? getComputedStyle(box).gridTemplateColumns.split(' ').length : 1
+    kept.grid = cols > 1
+    const rowH = box.offsetHeight / Math.ceil(count / cols) || 1
+    const top = box.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop
+    const need = Math.ceil((body.scrollTop + body.clientHeight * 2 - top) / rowH) * cols
+    const next = need > count ? Math.min(total, need + STEP) : count
+    const nextPad = Math.ceil((total - next) / cols) * rowH
+    if (next !== count || Math.abs(nextPad - pad) > rowH) setState({ key, count: next, pad: nextPad })
+  }
+  useLayoutEffect(() => { if (count < total) measure() }, [key, total, count])
+  return { count, pad, check: () => { if (count < total) measure() } }
 }
 
 function FolderChip({ folder, setView }) {
@@ -348,12 +417,11 @@ function Where({ book, inline }) {
     : <span className={inline ? 'where-inline' : 'where'} title="已在本地，可离线阅读"><HardDrive size={11} strokeWidth={2.2} />本地</span>
 }
 
-function BookCard({ book, selected, index, ...handlers }) {
-  const lib = useLib()
-  const conv = formatsOf(book).map(m => lib.convOf(m.id)).find(Boolean)
+const BookCard = memo(function BookCard({ book, selected, index, conv, on }) {
   return (
     <div className={`book-card ${selected ? 'selected' : ''}`} data-book={book.id} draggable onDragEnd={endDrag}
-      style={{ animationDelay: Math.min(index, 24) * 18 + 'ms' }} {...handlers}>
+      style={{ animationDelay: Math.min(index, 24) * 18 + 'ms' }}
+      onClick={e => on.click(e, book)} onContextMenu={e => on.context(e, book)} onDragStart={e => on.drag(e, book)}>
       <div className="cover">
         <Cover book={book} />
         {conv && <span className="conv-tag" title={conv.message}><span className="spinner" />{conv.status === 'running' ? `转换中 ${Math.round(conv.percent)}%` : CONV_SHORT[conv.status] || '转换'}</span>}
@@ -376,9 +444,9 @@ function BookCard({ book, selected, index, ...handlers }) {
       </div>
     </div>
   )
-}
+})
 
-function BookList({ list, sel, onClick, onContextMenu, onDragStart, sort, setSort }) {
+function BookList({ list, selSet, on, sort, setSort }) {
   const H = ({ k, children }) => (
     <span className="sortable" style={sort === k ? { color: 'var(--primary)' } : null} onClick={() => setSort(k)}>{children}</span>
   )
@@ -393,10 +461,16 @@ function BookList({ list, sel, onClick, onContextMenu, onDragStart, sort, setSor
         <H k="lastRead">最近阅读</H>
         <H k="added">添加时间</H>
       </div>
-      {list.map(b => (
-        <div key={b.id} className={`list-row ${sel.includes(b.id) ? 'selected' : ''}`} data-book={b.id} draggable
-          onDragStart={e => onDragStart(e, b)} onDragEnd={endDrag}
-          onClick={e => onClick(e, b)} onContextMenu={e => onContextMenu(e, b)}>
+      <div data-grow>{list.map(b => <BookRow key={b.id} book={b} selected={selSet.has(b.id)} on={on} />)}</div>
+    </div>
+  )
+}
+
+const BookRow = memo(function BookRow({ book: b, selected, on }) {
+  return (
+        <div className={`list-row ${selected ? 'selected' : ''}`} data-book={b.id} draggable
+          onDragStart={e => on.drag(e, b)} onDragEnd={endDrag}
+          onClick={e => on.click(e, b)} onContextMenu={e => on.context(e, b)}>
           <div className="mini-cover"><Cover book={b} mini /></div>
           <div className="t" title={b.title}>{b.status === 'wishlist' && <Heart size={12} fill="#ff375f" color="#ff375f" />}{b.title}{b.linked && <Where book={b} inline />}</div>
           <div className="c">{b.author || '—'}</div>
@@ -412,10 +486,8 @@ function BookList({ list, sel, onClick, onContextMenu, onDragStart, sort, setSor
           <div className="c">{formatDate(b.lastReadAt)}</div>
           <div className="c">{formatDate(b.addedAt)}</div>
         </div>
-      ))}
-    </div>
   )
-}
+})
 
 function Empty({ view, query, currentFolder }) {
   const lib = useLib()

@@ -52,7 +52,7 @@ function authorKeys(a) {
 }
 
 const STATUS = { wishlist: '心愿清单', reading: '在读', finished: '已读完', unread: '未读' }
-const statusOf = b => b.status === 'finished' ? '已读完' : b.status === 'wishlist' && !(b.progress > 0) ? '心愿清单' : b.progress > 0 ? `在读 ${pct(b.progress)}` : '未读'
+const statusOf = b => b.status === 'finished' ? '已读完' : b.status === 'wishlist' && !(b.progress > 0) ? '心愿清单' : b.status === 'reading' ? `在读 ${pct(b.progress)}` : b.progress > 0 ? `翻到 ${pct(b.progress)}` : '未读'
 const folderLabel = (lib, b) => {
   const f = b.folders[0]
   if (!f) return '未分类'

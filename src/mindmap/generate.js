@@ -150,7 +150,7 @@ async function callAI(system, user, signal) {
     const res = await window.api.aiChat(reqId, { system, messages: [{ role: 'user', content: user }] })
     if (signal?.aborted) throw new Cancelled()
     if (!res.ok) throw new Error(res.error || 'AI 请求失败')
-    return out
+    return res.text ?? out // 最后几段流式文字可能比“完成”到得还晚
   } finally {
     off()
     signal?.removeEventListener('abort', onAbort)

@@ -1,6 +1,11 @@
 // 书库数据：library.json（图书、文件夹、标注、设置），对话记录按书单独存放
 const fs = require('fs')
 const path = require('path')
+const zlib = require('zlib')
+
+const KEEP_BACKUPS = 14 // 每天一份，留最近两周
+const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+const dayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
 const DEFAULT_SETTINGS = {
   theme: 'light', // light | dark | system
@@ -68,11 +73,13 @@ class Store {
     fs.mkdirSync(this.chatDir, { recursive: true })
     fs.mkdirSync(this.mindDir, { recursive: true })
     // linkedRoots：关联文件夹（OneDrive 等，只建索引不复制）；linkedExcluded：从书库移除的关联图书，重新扫描时跳过
-    this.data = { books: [], folders: [], annotations: {}, settings: DEFAULT_SETTINGS, linkedRoots: [], linkedExcluded: [] }
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'))
-      this.data = { ...this.data, ...raw }
-    } catch {}
+    this.data = { books: [], folders: [], annotations: {}, settings: DEFAULT_SETTINGS, linkedRoots: [], linkedExcluded: [], reading: { days: {} } }
+    this.backupDir = path.join(dir, 'backups')
+    this.recovered = null // 索引损坏、从备份恢复时：{ from: 'backup' | 'tmp' | 'none', at, books }
+    const raw = this.load()
+    if (raw) this.data = { ...this.data, ...raw }
+    // 先备份刚读到的、确定完好的内容，再让这次运行去改它
+    if (raw?.books?.length) try { this.backup() } catch (e) { console.warn('备份书库失败', e.message) }
     this.data.settings = mergeDeep(DEFAULT_SETTINGS, this.data.settings || {})
     // “收藏”改成了阅读状态“心愿清单”：收藏过、还没开始读的书放进心愿清单，在读 / 读完的保持原状态
     for (const b of this.data.books) {
@@ -82,15 +89,73 @@ class Store {
     }
     this.timer = null
   }
+  // 读索引。损坏时绝不能当成空书库继续用（下一次保存就把几千本书的记录盖掉了）：
+  // 坏文件改名留着，依次用没来得及改名的临时文件、最近的备份顶上
+  load() {
+    let text = null
+    for (let i = 0; text == null; i++) {
+      try { text = fs.readFileSync(this.file, 'utf8') } catch (e) {
+        if (e.code === 'ENOENT') break
+        if (i >= 5) throw new Error(`读不了书库索引（${e.code}），可能被别的程序占用：${this.file}`)
+        sleep(200) // 杀毒软件、同步盘偶尔会占用一下
+      }
+    }
+    const good = parseLibrary(text)
+    if (good) return good
+    const damaged = text != null
+    if (damaged) fs.copyFileSync(this.file, path.join(this.dir, `library.damaged-${Date.now()}.json`))
+    try {
+      const tmp = parseLibrary(fs.readFileSync(this.file + '.tmp', 'utf8'))
+      if (tmp?.books.length) { this.recovered = { from: 'tmp', at: Date.now(), books: tmp.books.length }; return tmp }
+    } catch {}
+    for (const b of this.listBackups()) {
+      const data = this.readBackup(b.name)
+      if (data) { this.recovered = { from: 'backup', at: b.at, books: data.books.length }; return data }
+    }
+    if (damaged) this.recovered = { from: 'none', at: 0, books: 0 }
+    return null
+  }
+  // → 新的在前：[{ name, at, size }]
+  listBackups() {
+    try {
+      return fs.readdirSync(this.backupDir).filter(n => /^library-.+\.json\.gz$/.test(n)).map(name => {
+        const st = fs.statSync(path.join(this.backupDir, name))
+        return { name, at: st.mtimeMs, size: st.size }
+      }).sort((a, b) => b.at - a.at)
+    } catch { return [] }
+  }
+  readBackup(name) {
+    if (path.basename(name) !== name) return null
+    try { return parseLibrary(zlib.gunzipSync(fs.readFileSync(path.join(this.backupDir, name))).toString('utf8')) } catch { return null }
+  }
+  // 每天第一次启动存一份；label 用于恢复前的临时备份
+  backup(label = '') {
+    const file = path.join(this.backupDir, `library-${dayKey()}${label && '-' + label}.json.gz`)
+    if (!label && fs.existsSync(file)) return
+    fs.mkdirSync(this.backupDir, { recursive: true })
+    writeSafe(file, zlib.gzipSync(JSON.stringify(this.data)))
+    for (const b of this.listBackups().slice(KEEP_BACKUPS)) fs.rmSync(path.join(this.backupDir, b.name), { force: true })
+  }
+  // 换成某份备份的内容（现在的先另存一份，反悔还能换回来）；调用方随后要重启应用
+  restore(name) {
+    const data = this.readBackup(name)
+    if (!data) throw new Error('这份备份读不出来，请换一份')
+    this.backup('恢复前-' + Date.now())
+    this.data = data
+    this.flush()
+  }
   save() {
     clearTimeout(this.timer)
-    this.timer = setTimeout(() => this.flush(), 300)
+    this.timer = setTimeout(() => {
+      try { this.flush() } catch (e) {
+        console.warn('保存书库失败，稍后重试', e.message)
+        this.timer = setTimeout(() => this.save(), 2000)
+      }
+    }, 300)
   }
   flush() {
     clearTimeout(this.timer)
-    const tmp = this.file + '.tmp'
-    fs.writeFileSync(tmp, JSON.stringify(this.data))
-    fs.renameSync(tmp, this.file)
+    writeSafe(this.file, JSON.stringify(this.data))
   }
   getChat(bookId) {
     try { return JSON.parse(fs.readFileSync(path.join(this.chatDir, bookId + '.json'), 'utf8')) }
@@ -130,6 +195,26 @@ class Store {
   }
 }
 
+// 像样的书库索引才算数：断电后可能是空文件、半截 JSON 或一串 0
+function parseLibrary(text) {
+  try {
+    const d = JSON.parse(text)
+    return d && Array.isArray(d.books) && Array.isArray(d.folders) ? d : null
+  } catch { return null }
+}
+
+// 先写临时文件并落盘（flush），再改名顶替：中途断电也不会留下半截文件。改名偶尔会被占用挡住，等一下再试
+function writeSafe(file, content) {
+  const tmp = file + '.tmp'
+  fs.writeFileSync(tmp, content, { flush: true })
+  for (let i = 0; ; i++) {
+    try { return fs.renameSync(tmp, file) } catch (e) {
+      if (i >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e
+      sleep(60)
+    }
+  }
+}
+
 function mergeDeep(base, over) {
   const out = { ...base }
   for (const k of Object.keys(over)) {
@@ -140,4 +225,4 @@ function mergeDeep(base, over) {
   return out
 }
 
-module.exports = { Store, mergeDeep }
+module.exports = { Store, mergeDeep, dayKey }

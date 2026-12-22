@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import {
   Library as LibIcon, Clock, Heart, Inbox, FileText, Folder, FolderOpen, ChevronRight, Plus,
-  Settings, Moon, Sun, BookOpen, CheckCircle2, Sparkles, Cloud, HardDrive, FolderSync, Compass, FileOutput,
+  Settings, Moon, Sun, BookOpen, CheckCircle2, Sparkles, Cloud, HardDrive, FolderSync, Compass, FileOutput, Footprints,
 } from 'lucide-react'
 import { useLib } from '../App.jsx'
 import { openMenu, toast } from '../lib/ui.jsx'
@@ -11,7 +11,8 @@ import { drag, startFolderDrag, endDrag, hasFiles } from './dnd.js'
 
 const same = (a, b) => a.type === b.type && a.value === b.value
 
-export default function Sidebar({ view, setView }) {
+// 书库里打字搜索、选书时侧栏不用跟着重画（可能有几百个文件夹）
+export default memo(function Sidebar({ view, setView }) {
   const lib = useLib()
   const { folders, settings } = lib
   const books = lib.works // 同一本书的多种格式算一本
@@ -45,6 +46,7 @@ export default function Sidebar({ view, setView }) {
           <Item v={{ type: 'all' }} icon={LibIcon} label="全部图书" count={books.length} />
           <Item v={{ type: 'recent' }} icon={Clock} label="最近阅读" />
           <Item v={{ type: 'discover' }} icon={Compass} label="为你推荐" />
+          <Item v={{ type: 'footprint' }} icon={Footprints} label="阅读足迹" />
           <Item v={{ type: 'convert' }} icon={FileOutput} label="格式转换" count={converting || null} />
           <Item v={{ type: 'unfiled' }} icon={Inbox} label="未分类" count={books.filter(b => !b.folders.length).length || null} />
         </div>
@@ -105,7 +107,7 @@ export default function Sidebar({ view, setView }) {
       </div>
     </aside>
   )
-}
+})
 
 function FolderNode({ folder, depth, view, setView }) {
   const lib = useLib()

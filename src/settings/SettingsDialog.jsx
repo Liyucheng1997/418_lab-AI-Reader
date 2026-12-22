@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Settings, Sparkles, Info, X, Eye, EyeOff, Keyboard, AudioLines, LibraryBig, FileOutput } from 'lucide-react'
 import { useLib } from '../App.jsx'
-import { toast, promptDialog } from '../lib/ui.jsx'
+import { toast, promptDialog, confirmDialog, openMenu } from '../lib/ui.jsx'
 import { useUpdateState, updateText } from './update.jsx'
 import { linkFolder, rescanLinked, unlinkFolder } from '../library/actions.js'
 import { formatDate } from '../library/model.js'
@@ -162,6 +162,7 @@ function General() {
       <LinkedFolders />
       <Covers />
       <DataLocation />
+      <Backups />
     </>
   )
 }
@@ -229,6 +230,37 @@ function DataLocation() {
       <div className="set-hint">
         {onC ? '当前在 C 盘。' : ''}点“更改”选一个文件夹（建议 C 盘以外，不能放在程序安装目录里，更新时安装目录会被清空），会把索引、封面、笔记、导入的书和语音缓存一起搬过去，然后自动重启；旧位置的数据会删除。
       </div>
+    </>
+  )
+}
+
+// 书库索引每天自动备份一份；误删、整理错了可以退回去
+function Backups() {
+  const [list, setList] = useState([])
+  useEffect(() => { window.api.backupList().then(setList) }, [])
+  const when = b => new Date(b.at).toLocaleString('zh-CN', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  const restore = async b => {
+    const ok = await confirmDialog({
+      title: `恢复到 ${when(b)}？`,
+      message: '图书列表、文件夹、阅读进度、笔记和设置都会回到那时的样子，然后自动重启。\n现在的状态会先另存一份备份，还可以再换回来。',
+      danger: true, okText: '恢复并重启',
+    })
+    if (!ok) return
+    try { await window.api.backupRestore(b.name) } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error') }
+  }
+  return (
+    <>
+      <div className="set-card">
+        <div className="set-row">
+          <span className="k">自动备份</span>
+          <div className="v">
+            <span className="hint" style={{ flex: 1 }}>{list.length ? `最近一份：${when(list[0])}，共 ${list.length} 份` : '还没有备份，下次启动时生成'}</span>
+            <button className="btn btn-sm" onClick={() => window.api.backupOpen()}>打开</button>
+            <button className="btn btn-sm" disabled={!list.length} onClick={e => openMenu(e, list.map(b => ({ label: when(b), shortcut: `${Math.max(1, Math.round(b.size / 1024))} KB${b.name.includes('恢复前') ? ' · 恢复前' : ''}`, onClick: () => restore(b) })))}>恢复到…</button>
+          </div>
+        </div>
+      </div>
+      <div className="set-hint">每天第一次启动时备份书库索引（图书列表、文件夹、进度、笔记、设置），保留最近 14 份；索引意外损坏时会自动用备份恢复。书的文件、封面和 AI 对话不在备份里。</div>
     </>
   )
 }
@@ -696,6 +728,7 @@ function Keys() {
     ['Ctrl + B', '添加 / 删除书签'],
     ['Ctrl + D', '打开目录'],
     ['Ctrl + J', '打开 AI 助手'],
+    ['Alt + ←', '点了目录、链接、搜索结果之后，回到原来在读的地方'],
     ['F11', '全屏阅读'],
     ['Esc', '关闭面板 / 返回书库'],
     ['Ctrl + O', '导入图书'],

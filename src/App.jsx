@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { UIHost, toast } from './lib/ui.jsx'
+import { ShieldCheck } from 'lucide-react'
+import { UIHost, toast, confirmDialog } from './lib/ui.jsx'
 import { extractMeta } from './lib/foliate.js'
 import Library from './library/Library.jsx'
 import Reader from './reader/Reader.jsx'
@@ -37,6 +38,18 @@ export default function App() {
     window.api.onConvertJobs(setConversions)
     window.api.onConvertDone(ev => toast(ev.error ? `《${ev.title}》转换好了，但保存 EPUB 失败：${ev.error}` : `《${ev.title}》已转换为 EPUB`, ev.error ? 'error' : 'success'))
   }, [])
+
+  // 上次索引损坏、启动时自动恢复过：告诉用户（要等界面出来，弹窗才有地方显示）
+  const loaded = !!lib
+  useEffect(() => {
+    if (!loaded) return
+    window.api.backupRecovered().then(r => {
+      if (!r) return
+      confirmDialog(r.from === 'none'
+        ? { title: '书库索引损坏了', message: '没有可用的备份，只能从空书库开始。\n损坏的文件已另存在数据目录（library.damaged-…json），重新关联文件夹可以找回图书列表。', danger: true, okText: '知道了', info: true }
+        : { title: '书库索引损坏，已自动恢复', message: `上次可能是断电或异常退出，索引文件没写完整。\n已从${r.from === 'tmp' ? '最后一次保存的内容' : `${new Date(r.at).toLocaleString('zh-CN', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })} 的备份`}恢复，共 ${r.books} 本书。`, okText: '知道了', icon: ShieldCheck, info: true })
+    })
+  }, [loaded])
 
   // ---------- 主题 ----------
   const theme = lib?.settings.theme
@@ -135,6 +148,11 @@ export default function App() {
     convOf: id => convByBook.get(id),
     setBooks: books => setLib(l => ({ ...l, books })),
     setFolders: folders => setLib(l => ({ ...l, folders })),
+    // 只刷新一本书的记录（读完一段回到书库时），其余几千本不动
+    async refreshBook(id) {
+      const book = await window.api.getBook(id)
+      if (book) setLib(l => ({ ...l, books: l.books.map(b => b.id === id ? book : b) }))
+    },
     async updateSettings(patch) {
       const settings = await window.api.setSettings(patch)
       setLib(l => ({ ...l, settings }))
