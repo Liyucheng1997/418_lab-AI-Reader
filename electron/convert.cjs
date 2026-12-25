@@ -5,9 +5,9 @@ const { app } = require('electron')
 const { spawn } = require('child_process')
 const path = require('path')
 const fs = require('fs')
+const net = require('net')
 
-const PORT = 8487
-const BASE = `http://127.0.0.1:${PORT}`
+const PORT = 8487 // 平时用的端口（和引擎自己的 start.bat 一致）
 // 转换项目的常见位置
 const ENGINE_DIRS = [
   'F:\\我的编程项目\\487_PDF电子书转换',
@@ -21,6 +21,15 @@ function detect(cfg) {
     if (fs.existsSync(python) && fs.existsSync(path.join(dir, 'run.py'))) return { dir, python }
   }
   return null
+}
+
+// Windows（Hyper-V、WSL）会随机圈走一段端口，重启后 8487 可能突然不让用：这时换一个系统给的空闲端口
+function usablePort() {
+  const probe = port => new Promise((resolve, reject) => {
+    const s = net.createServer().once('error', reject)
+    s.listen(port, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => resolve(p)) })
+  })
+  return probe(PORT).catch(() => probe(0))
 }
 
 const errorOf = async res => {
@@ -37,6 +46,7 @@ class Converter {
     this.notify = notify // 任务列表有变化
     this.done = done // 一本书转好并保存了
     this.proc = null
+    this.port = PORT
     this.starting = null
     this.watching = false
     this.delivering = new Set()
@@ -45,12 +55,13 @@ class Converter {
     for (const c of Object.values(store.data.conversions)) delete c.failedAt // 上次没保存成功的，这次启动再试一次
   }
 
+  get base() { return `http://127.0.0.1:${this.port}` }
   get cfg() { return this.store.data.settings.convert }
   get convs() { return this.store.data.conversions }
 
   async ping() {
     try {
-      const res = await fetch(BASE + '/api/status', { signal: AbortSignal.timeout(1500) })
+      const res = await fetch(this.base + '/api/status', { signal: AbortSignal.timeout(1500) })
       return res.ok ? await res.json() : null
     } catch { return null }
   }
@@ -61,10 +72,11 @@ class Converter {
       if (await this.ping()) return
       const engine = detect(this.cfg)
       if (!engine) throw new Error('没有找到转换引擎，请在“设置 → PDF 转换”里指定“PDF 电子书转换”项目所在的文件夹')
+      this.port = await usablePort()
       let log = ''
       const proc = spawn(engine.python, ['-u', 'run.py', '--no-browser', '--parent-pid', String(process.pid)], {
         cwd: engine.dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', PDF2EPUB_PORT: String(PORT), PDF2EPUB_HOST: '127.0.0.1' },
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', PDF2EPUB_PORT: String(this.port), PDF2EPUB_HOST: '127.0.0.1' },
       })
       const keep = d => { log = (log + d.toString()).slice(-4000) }
       proc.stdout.on('data', keep)
@@ -86,7 +98,7 @@ class Converter {
   async api(route, opts) {
     await this.ensure()
     this.watch()
-    const res = await fetch(BASE + route, opts?.body
+    const res = await fetch(this.base + route, opts?.body
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(opts.body) }
       : opts)
     if (!res.ok) throw new Error(await errorOf(res))
@@ -98,7 +110,7 @@ class Converter {
     if (this.watching) return
     this.watching = true
     try {
-      const res = await fetch(BASE + '/api/events')
+      const res = await fetch(this.base + '/api/events')
       const reader = res.body.getReader()
       const dec = new TextDecoder()
       let buf = ''
@@ -157,7 +169,7 @@ class Converter {
   async collect(c, j) {
     this.delivering.add(j.id)
     try {
-      const res = await fetch(`${BASE}/api/jobs/${j.id}/download/epub`)
+      const res = await fetch(`${this.base}/api/jobs/${j.id}/download/epub`)
       if (!res.ok) throw new Error(await errorOf(res))
       const out = await this.deliver(c, Buffer.from(await res.arrayBuffer()))
       Object.assign(c, { delivered: Date.now(), epubId: out.id, saveError: '' })

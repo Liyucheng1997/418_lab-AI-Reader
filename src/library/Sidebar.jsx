@@ -20,6 +20,7 @@ export default memo(function Sidebar({ view, setView }) {
   const labelsOf = b => formatsOf(b).map(m => FORMAT_LABEL[m.format] || m.format)
   const formats = [...new Set(books.flatMap(labelsOf))].sort()
   const converting = lib.conversions.filter(c => !c.delivered && ['running', 'queued'].includes(c.status)).length
+    + lib.bookTrans.filter(j => ['running', 'queued'].includes(j.status)).length
   const dark = document.documentElement.dataset.theme === 'dark'
 
   const Item = ({ v, icon: Icon, label, count }) => (
@@ -47,7 +48,7 @@ export default memo(function Sidebar({ view, setView }) {
           <Item v={{ type: 'recent' }} icon={Clock} label="最近阅读" />
           <Item v={{ type: 'discover' }} icon={Compass} label="为你推荐" />
           <Item v={{ type: 'footprint' }} icon={Footprints} label="阅读足迹" />
-          <Item v={{ type: 'convert' }} icon={FileOutput} label="格式转换" count={converting || null} />
+          <Item v={{ type: 'convert' }} icon={FileOutput} label="转换与翻译" count={converting || null} />
           <Item v={{ type: 'unfiled' }} icon={Inbox} label="未分类" count={books.filter(b => !b.folders.length).length || null} />
         </div>
 

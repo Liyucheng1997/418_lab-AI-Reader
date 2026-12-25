@@ -1,6 +1,6 @@
-// 格式转换：把扫描版 PDF 转成 EPUB 的任务列表（进度、继续、直接生成、打开成品）
+// 转换与翻译：PDF 转 EPUB、整本译成中文的任务列表（进度、继续、直接生成、打开成品）
 import { useEffect, useState } from 'react'
-import { FileOutput, Play, Square, X, BookOpen, ScrollText, Zap, Columns2, Settings, RotateCw, CheckCircle2, CircleAlert } from 'lucide-react'
+import { FileOutput, Play, Square, X, BookOpen, ScrollText, Zap, Columns2, Settings, RotateCw, CheckCircle2, CircleAlert, Languages, Pause } from 'lucide-react'
 import { useLib } from '../App.jsx'
 import { Modal, toast } from '../lib/ui.jsx'
 import { errText } from './actions.js'
@@ -12,6 +12,7 @@ const dur = s => s == null ? '' : s < 60 ? `${Math.max(1, Math.round(s))} 秒` :
 export default function Conversions() {
   const lib = useLib()
   const list = lib.conversions
+  const trans = lib.bookTrans
   const [engine, setEngine] = useState(null)
   const [log, setLog] = useState(null) // { title, text }
   useEffect(() => { window.api.convertStatus(false).then(setEngine) }, [list.length])
@@ -23,15 +24,16 @@ export default function Conversions() {
     try { setLog({ title: c.title, text: await window.api.convertLog(c.jobId) }) } catch (e) { toast(errText(e), 'error') }
   }
   const active = list.filter(c => !c.delivered && ['running', 'queued'].includes(c.status)).length
+    + trans.filter(j => ['running', 'queued'].includes(j.status)).length
 
   return (
     <>
       <div className="lib-head">
         <div className="titles">
           <div className="crumbs" />
-          <div className="lib-title">格式转换</div>
+          <div className="lib-title">转换与翻译</div>
           <div className="lib-sub">
-            把扫描版 PDF 转成可调字体、可复制做笔记的 EPUB，保存在 PDF 同一个文件夹里，并和原书合并成一本
+            把 PDF 转成 EPUB，把外文书整本译成中文；成品放在原书旁边，并和原书合并成一本
             {active > 0 && ` · ${active} 本进行中`}
           </div>
         </div>
@@ -41,14 +43,15 @@ export default function Conversions() {
         </div>
       </div>
       <div className="lib-body">
-        {!list.length ? (
+        {!list.length && !trans.length ? (
           <div className="empty">
             <FileOutput size={36} strokeWidth={1.4} className="ico" />
-            <div className="big">还没有转换任务</div>
-            <div>在书库里右键一本 PDF，选择“文件与格式” → “转换为 EPUB”。<br />多选时，右键即可直接选择“转换为 EPUB”。</div>
+            <div className="big">还没有任务</div>
+            <div>右键一本外文书，选择“翻译成中文版”；PDF 也可以，会先自动转成 EPUB。<br />只想转格式，右键 PDF 选择“文件与格式” → “转换为 EPUB”。</div>
           </div>
         ) : (
           <div className="conv-list">
+            {trans.map(j => <TransRow key={j.bookId} j={j} />)}
             {list.map(c => <Row key={c.jobId} c={c} act={act} showLog={showLog} />)}
           </div>
         )}
@@ -59,6 +62,54 @@ export default function Conversions() {
         </Modal>
       )}
     </>
+  )
+}
+
+const wan = n => n < 1e4 ? `${n}` : `${(n / 1e4).toFixed(1)} 万`
+
+// 整本翻译的一行
+function TransRow({ j }) {
+  const lib = useLib()
+  const act = async action => { try { await window.api.bookTransAction(j.bookId, action) } catch (e) { toast(errText(e), 'error') } }
+  const running = j.status === 'running'
+  const done = j.status === 'done'
+  const out = done && lib.books.find(b => b.id === j.outId)
+  const frac = j.total ? j.done / j.total : 0
+  const conv = j.status === 'converting' && lib.convOf(j.bookId)
+  const eta = running && j.stage === 'translate' && frac > 0.04 ? j.elapsed * (1 - frac) / frac : null
+  let state, tone = ''
+  if (done) { state = `${j.layout === 'bi' ? '双语版' : '中文版'}已完成 · 共 ${wan(j.total)}字符 · 用时 ${dur(j.elapsed)}`; tone = 'ok' }
+  else if (j.status === 'error') { state = `翻译出错：${j.error}`; tone = 'err' }
+  else if (j.status === 'converting') {
+    state = conv && ['error', 'canceled', 'paused'].includes(conv.status) ? `等 PDF 转成 EPUB 后开始翻译 · 转换${conv.status === 'error' ? '出错' : '已停下'}，请看下面的转换任务`
+      : `第一步：把 PDF 转成 EPUB${conv?.percent ? ` · ${Math.round(conv.percent)}%` : ''}，之后自动开始翻译`
+  } else if (j.status === 'queued') state = '等待翻译'
+  else if (j.status === 'paused') state = `已暂停 · 译了 ${Math.round(frac * 100)}%${j.message ? ' · ' + j.message : ''}`
+  else state = j.stage === 'prepare' ? '正在通读全书，统一人名、地名和术语' : j.stage === 'build' ? '正在生成中文版 EPUB'
+    : [`翻译中 ${Math.round(frac * 100)}%`, `${wan(j.done)} / ${wan(j.total)}字符`, eta ? `约剩 ${dur(eta)}` : ''].filter(Boolean).join(' · ')
+  return (
+    <div className="conv-row">
+      <div className={`conv-icon ${tone}`}>
+        {done ? <CheckCircle2 size={20} strokeWidth={1.8} /> : tone === 'err' ? <CircleAlert size={20} strokeWidth={1.8} /> : running || j.status === 'converting' ? <span className="spinner" /> : <Languages size={20} strokeWidth={1.8} />}
+      </div>
+      <div className="conv-main">
+        <div className="conv-title" title={j.title}>{j.titleZh && j.titleZh !== j.title ? `${j.titleZh}（${j.title}）` : j.title}</div>
+        <div className={`conv-state ${tone}`}>{state}</div>
+        {!done && j.status !== 'converting' && j.total > 0 && <div className="conv-bar"><i style={{ width: `${frac * 100}%` }} /></div>}
+        {done && j.left > 0 && <div className="conv-note">有 {j.left} 段还没译，暂时保留原文，可以点“接着译完”。</div>}
+      </div>
+      <div className="conv-actions">
+        {out && <button className="btn btn-sm btn-primary" onClick={() => lib.openBook(out.id)}><BookOpen size={14} />阅读</button>}
+        {out && <button className="btn btn-sm" onClick={() => lib.openBook(out.id, { compare: true })}><Columns2 size={14} />对照原文</button>}
+        {done && j.left > 0 && <button className="btn btn-sm" onClick={() => act('resume')}><Play size={13} fill="currentColor" />接着译完</button>}
+        {(running || j.status === 'queued') && <button className="btn btn-sm" onClick={() => act('pause')}><Pause size={13} fill="currentColor" />暂停</button>}
+        {['paused', 'error'].includes(j.status) && <button className="btn btn-sm btn-primary" onClick={() => act('resume')}><Play size={13} fill="currentColor" />继续</button>}
+        {['paused', 'error'].includes(j.status) && j.done > 0 && (
+          <button className="btn btn-sm" title="译好的部分是中文，没译到的先留原文，马上就能读；以后可以接着译完" onClick={() => act('finish')}><Zap size={14} />先生成一本</button>
+        )}
+        <button className="icon-btn" title={done ? '从列表中移除（中文版保留）' : '取消翻译（译好的段落留着，以后可以接着译）'} onClick={() => act('remove')}><X size={16} /></button>
+      </div>
+    </div>
   )
 }
 

@@ -2,10 +2,10 @@
 import {
   FolderPlus, Pencil, Trash2, Download, FolderInput, BookOpen, FolderMinus,
   FolderOpen, Info, CheckCircle2, Circle, BookMarked, Folder, BookText, RefreshCw, Unlink, FileCog,
-  CloudDownload, CloudOff, ImageDown, Network, FileOutput, Combine, Split, Columns2, Files, Heart, HeartOff, Palette, Sparkles,
+  CloudDownload, CloudOff, ImageDown, Network, FileOutput, Combine, Split, Columns2, Files, Heart, HeartOff, Palette, Sparkles, Languages,
 } from 'lucide-react'
 import { createElement } from 'react'
-import { childrenOf, formatsOf, FORMAT_LABEL, pct } from './model.js'
+import { childrenOf, formatsOf, editionLabel, pct, translationOf, translationSource, looksForeign } from './model.js'
 import { confirmDialog, promptDialog, toast } from '../lib/ui.jsx'
 
 export const errText = e => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
@@ -20,7 +20,7 @@ export const memberIds = (lib, ids) => [...new Set([].concat(ids).flatMap(id => 
 export const convertible = works => works.map(w => {
   const fs = formatsOf(w)
   const pdf = fs.find(m => m.format === 'pdf')
-  const epub = fs.find(m => m.format === 'epub')
+  const epub = fs.find(m => m.format === 'epub' && !m.translatedFrom)
   return pdf && (!epub || epub.convertedFrom) ? pdf : null
 }).filter(Boolean)
 
@@ -46,7 +46,7 @@ export const convertBooks = guard(async (lib, pdfs) => {
     if (!ok) return
     res = await window.api.convertStart(pdfs.map(b => b.id), true)
   }
-  if (res.started) toast(res.started > 1 ? `已开始转换 ${res.started} 本书，可以在左侧“格式转换”里看进度` : '已开始转换，可以在左侧“格式转换”里看进度', 'success')
+  if (res.started) toast(res.started > 1 ? `已开始转换 ${res.started} 本书，可以在左侧“转换与翻译”里看进度` : '已开始转换，可以在左侧“转换与翻译”里看进度', 'success')
   return res
 })
 
@@ -337,14 +337,23 @@ export function bookMenu(lib, books, view, { onEdit, clearSel, onAsk }) {
   const one = books.length === 1 ? books[0] : null
   const fmts = one ? formatsOf(one) : []
   const pdf = fmts.find(m => m.format === 'pdf')
-  const text = fmts.find(m => m.format !== 'pdf' && m.format !== 'cbz') // 可重排的那种格式（EPUB 等）
+  const zh = one && translationOf(one)
+  const text = zh || fmts.find(m => m.format !== 'pdf' && m.format !== 'cbz') // 可重排的那种格式（EPUB 等）
   const toConvert = convertible(books)
   const inFolder = view.type === 'folder' && !lib.folders.find(f => f.id === view.value)?.linked
   const tree = folderTreeItems(lib.folders, f => addToFolder(lib, ids, f))
   const linked = ids.map(id => lib.books.find(b => b.id === id)).filter(b => b?.linked)
   const allLinked = linked.length === ids.length
+  // 翻译成中文版：外文书放在显眼处，书名是中文的收进“文件与格式”（也可能是中文文件名的外文书）
+  const toTranslate = books.filter(b => translationSource(b))
+  const foreign = toTranslate.some(b => looksForeign(b) && !translationOf(b))
+  const translate = toTranslate.length > 0 && {
+    label: one ? (zh ? '重新翻译 / 换版式…' : '翻译成中文版…') : '翻译成中文版…', icon: Languages,
+    shortcut: !one ? `${toTranslate.length} 本` : null,
+    onClick: () => lib.openTranslate(toTranslate),
+  }
   const convert = toConvert.length > 0 && {
-    label: one && fmts.some(m => m.format === 'epub') ? '重新转换为 EPUB' : '转换为 EPUB',
+    label: one && fmts.some(m => m.format === 'epub' && !m.translatedFrom) ? '重新转换为 EPUB' : '转换为 EPUB',
     shortcut: !one ? `${toConvert.length} 本 PDF` : null,
     icon: FileOutput, onClick: () => convertBooks(lib, toConvert),
   }
@@ -353,10 +362,11 @@ export function bookMenu(lib, books, view, { onEdit, clearSel, onAsk }) {
     linked.some(b => b.cloud) && { label: '下载到本地', icon: CloudDownload, onClick: () => keepLocal(lib, linked.map(b => b.id), true) },
   ], [
     convert,
+    !foreign && translate,
     !one && { label: '合并为同一本书', icon: Combine, onClick: () => mergeBooks(lib, books) },
     fmts.length > 1 && { label: '拆分为单独的书', icon: Split, onClick: () => splitBook(lib, one) },
   ])
-  const formatName = b => FORMAT_LABEL[b.format] || b.format.toUpperCase()
+  const formatName = editionLabel
   return menuGroups([
     one && {
       label: one.progress > 0 ? '继续阅读' : '开始阅读', icon: BookOpen,
@@ -370,9 +380,10 @@ export function bookMenu(lib, books, view, { onEdit, clearSel, onAsk }) {
         check: m.id === one.id, onClick: () => lib.openBook(m.id),
       })),
     },
-    pdf && text && { label: '对照阅读', icon: Columns2, onClick: () => lib.openBook(text.id, { compare: true }) },
+    (pdf || zh) && text && fmts.length > 1 && { label: '对照阅读', icon: Columns2, onClick: () => lib.openBook(text.id, { compare: true }) },
   ], [
     !one && { header: `已选 ${books.length} 本书` },
+    foreign && translate,
     one && onAsk && { label: '书籍介绍', icon: Info, onClick: () => onAsk('intro', books) },
     one && { label: '思维导图', icon: Network, onClick: () => lib.openMindMap(one.id) },
     onAsk && {

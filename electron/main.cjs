@@ -16,6 +16,8 @@ const { lookupBook } = require('./book-info.cjs')
 const rec = require('./recommend.cjs')
 const { ZLibrary, SessionStore } = require('./zlibrary.cjs')
 const { Converter } = require('./convert.cjs')
+const { BookTranslator } = require('./book-translate.cjs')
+const { readZip, pack, writeZip } = require('./zip.cjs')
 
 const SUPPORTED = ['epub', 'pdf', 'txt', 'mobi', 'azw3', 'azw', 'fb2', 'fbz', 'cbz']
 const DEV_URL = process.env.VITE_DEV_URL
@@ -62,6 +64,7 @@ let win = null
 let ocr = null
 let store = null
 let converter = null
+let translator = null
 let LIB_DIR, BOOK_DIR, COVER_DIR
 let pendingFiles = filesFromArgv(process.argv)
 const aiJobs = new Map()
@@ -672,6 +675,36 @@ function setupIpc() {
     return { started: pdfs.length }
   })
 
+  // ---------- 整本翻译成中文版 ----------
+  h('book-trans:list', () => translator.list())
+  h('book-trans:inspect', id => translator.inspect(id))
+  h('book-trans:action', (bookId, action) => translator.action(bookId, action))
+  // MOBI、AZW3、TXT 等：阅读器解析好的内容整理成 EPUB，之后和普通 EPUB 一样翻译
+  h('book-trans:source', (id, files) => {
+    if (!findBook(id)) throw new Error('这本书不在书库里了')
+    const entries = new Map(files.map(f => [f.name, pack(f.data, /\.(jpe?g|png|gif|webp)$/i.test(f.name))]))
+    const buf = writeZip(entries)
+    readZip(buf)
+    fs.writeFileSync(store.sourceEpub(id), buf)
+  })
+  h('book-trans:start', async o => {
+    const b = findBook(o.bookId)
+    if (!b) throw new Error('这本书不在书库里了')
+    const job = {
+      bookId: b.id, title: b.title, author: b.author, members: o.members.filter(findBook), fresh: !!o.fresh,
+      model: o.model || '', layout: o.layout === 'bi' ? 'bi' : 'zh', srcId: b.format === 'pdf' ? epubOfPdf(b.id)?.id || null : b.id,
+    }
+    if (o.srcId && findBook(o.srcId)?.format === 'epub') job.srcId = o.srcId
+    if (!job.srcId) {
+      const file = bookPath(b)
+      if (!file || !fs.existsSync(file)) throw new Error('找不到文件：' + b.fileName)
+      if (b.linked && fs.existsSync(epubBeside(file))) throw new Error(`PDF 旁边已经有一本同名的 EPUB（${path.basename(epubBeside(file))}），请先重新扫描关联文件夹，再翻译那本 EPUB`)
+      const st = converter.convs && Object.values(converter.convs).find(c => c.bookId === b.id && !c.delivered && ['queued', 'running'].includes(c.last?.status))
+      if (!st) await converter.start(b, file)
+    }
+    translator.start(job)
+  })
+
   // 以前内置 OCR 识别好的扫描页文字（只读，不再识别新页）
   h('ocr:get', bookId => ocr.get(bookId))
 
@@ -737,6 +770,51 @@ async function deliverEpub(conv, buf) {
   store.save()
   if (win && !win.isDestroyed()) win.webContents.send('lib:changed', libSnapshot())
   return epub
+}
+
+// ---------- 整本翻译：中文版放到原书同一个文件夹，和原书算同一本 ----------
+const epubOfPdf = pdfId => store.data.books.find(b => b.format === 'epub' && b.convertedFrom === pdfId && !b.translatedFrom)
+async function loadForTranslation(id) {
+  const b = findBook(id)
+  if (!b) throw new Error('原书已经不在书库里了')
+  const file = b.format === 'epub' ? bookPath(b) : store.sourceEpub(id)
+  if (!file || !fs.existsSync(file)) throw new Error('找不到文件：' + b.fileName)
+  return fs.promises.readFile(file) // 只在云端的书，OneDrive 会在这时下载
+}
+async function deliverTranslation(job, buf, { title, author }) {
+  const src = findBook(job.srcId)
+  if (!src) throw new Error('原书已经不在书库里了')
+  const mine = b => b.translatedFrom === src.id && (b.layout || 'zh') === job.layout
+  const base = src.fileName.replace(/\.(fb2\.zip|[^.]+)$/i, '')
+  const name = `${base}（${job.layout === 'bi' ? '双语对照' : '中文版'}）.epub`
+  let out = store.data.books.find(mine)
+  if (src.linked) {
+    const root = store.data.linkedRoots.find(r => r.id === src.linked.root)
+    let dest = out?.linked ? bookPath(out) : path.join(path.dirname(bookPath(src)), name)
+    // 那里有一本不是我们译出来的同名书：另起一个名字，绝不覆盖
+    if (!out) for (let i = 2; fs.existsSync(dest); i++) dest = path.join(path.dirname(bookPath(src)), name.replace(/\.epub$/, ` ${i}.epub`))
+    fs.writeFileSync(dest, buf)
+    await scanRoot(root)
+    out = linkedBookAt(root.id, dest)
+    if (!out) throw new Error('中文版已保存到 ' + dest + '，但没能加入书库，请重新扫描关联文件夹')
+  } else {
+    if (!out) {
+      out = {
+        id: crypto.randomUUID(), format: 'epub', fileName: name, size: buf.length, addedAt: now(), lastReadAt: 0, progress: 0, location: null,
+        cover: 0, status: 'unread', folders: [...src.folders],
+      }
+      store.data.books.push(out)
+    }
+    fs.writeFileSync(path.join(BOOK_DIR, out.id + '.epub'), buf)
+  }
+  Object.assign(out, { size: buf.length, title, author: author || src.author, translatedFrom: src.id, layout: job.layout, translatedAt: now(), metaParsed: !!out.cover })
+  // 和原书（以及它的 PDF 等其他格式）算同一本。只给其中一本记 work 会把原来按文件名合并的拆开，所以整组都记
+  const group = [...new Set([...job.members.map(findBook), src, out, src.convertedFrom && findBook(src.convertedFrom)])].filter(Boolean)
+  const work = group.find(b => b.work && b !== out)?.work || out.work || crypto.randomUUID()
+  for (const b of store.data.books) if (group.includes(b) || b.work === work) Object.assign(b, { work, solo: false })
+  store.save()
+  if (win && !win.isDestroyed()) win.webContents.send('lib:changed', libSnapshot())
+  return out
 }
 
 // 把书从书库里去掉：书库里的副本、封面、OCR、笔记、AI 对话 / 导图 / 译文一起清掉（关联文件夹里的原文件不在这里动）
@@ -902,7 +980,14 @@ app.whenReady().then(() => {
   converter = new Converter({
     store, deliver: deliverEpub,
     notify: list => toWin('convert:jobs', list),
-    done: ev => toWin('convert:done', ev),
+    done: ev => { toWin('convert:done', ev); translator.onConverted(ev) },
+  })
+  translator = new BookTranslator({
+    store, load: loadForTranslation, deliver: deliverTranslation, epubOf: epubOfPdf,
+    chat: (payload, onDelta, signal) => streamChat(store.data.settings.ai, payload, onDelta, signal),
+    convert: id => { const b = findBook(id); if (!b) throw new Error('原书已经不在书库里了'); return converter.start(b, bookPath(b)) },
+    notify: list => toWin('book-trans:jobs', list),
+    done: job => toWin('book-trans:done', job),
   })
   setupProtocols()
   setupIpc()
@@ -910,6 +995,7 @@ app.whenReady().then(() => {
   registerBossKey()
   setTimeout(rescanLinked, 3000)
   setTimeout(() => converter.resumePending(), 6000) // 上次没转完的 PDF 接着转
+  setTimeout(() => translator.resumePending(), 8000) // 上次没译完的书接着译
   updater.setupUpdater(state => { if (win && !win.isDestroyed()) win.webContents.send('update:state', state) })
   if (store.data.settings.autoUpdate) setTimeout(() => updater.checkForUpdates(), 5000)
   nativeTheme.on('updated', () => {

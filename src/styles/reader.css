@@ -221,6 +221,8 @@
 .tr-card .cmp-head { background: var(--panel); color: var(--text); }
 .tr-busy { display: inline-flex; align-items: center; gap: 6px; margin-right: 4px; font-size: 12px; color: var(--text-3); }
 .tr-busy .spinner { width: 11px; height: 11px; border-width: 1.5px; }
+.tr-whole .grow { flex: 1; }
+.tr-whole { display: flex; align-items: center; gap: 8px; margin: 10px 14px 0; padding: 7px 8px 7px 12px; border-radius: 11px; background: var(--primary-soft); color: var(--primary); font-size: 12.5px; }
 .tr-body { flex: 1; min-height: 0; overflow: auto; padding: 22px 32px 48px; font-size: var(--tr-size); line-height: var(--tr-lh); user-select: text; }
 .tr-text { max-width: 720px; margin: 0 auto; }
 .tr-seg { margin: 0 -10px; padding: 1px 10px; border-radius: 8px; transition: background 0.15s; }

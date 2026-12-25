@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import { X, RotateCw, Pause, Play, Copy, NotebookPen, ChevronLeft, ChevronRight, MousePointerClick, KeyRound, Quote } from 'lucide-react'
+import { X, RotateCw, Pause, Play, Copy, NotebookPen, ChevronLeft, ChevronRight, MousePointerClick, KeyRound, Quote, BookText } from 'lucide-react'
 import { useLib } from '../App.jsx'
 import { toast } from '../lib/ui.jsx'
 import { aiReady } from '../lib/ai.js'
@@ -16,7 +16,7 @@ const MAX_CHARS = 7000 // 一次请求最多送这么多原文
 
 export default function TranslatePane({
   record, getSegments, locKey, hoverText, lookup, autoLookup, setAutoLookup, onSaveNote, onClose,
-  modes, setMode, rs, theme, width, setWidth, chapter,
+  modes, setMode, rs, theme, width, setWidth, chapter, whole,
 }) {
   const lib = useLib()
   const ai = lib.settings.ai
@@ -106,6 +106,7 @@ export default function TranslatePane({
     setBusy(false)
     setPartial(null)
     if (!res.ok) setError(res.error || '翻译失败')
+    else if (!res.aborted && !Object.keys(fresh).length) setError('AI 没有返回译文') // 停在这里，不要反复重发白耗额度
     else if (!res.aborted) refreshRef.current() // 这一批好了，看看还有没有没译的（比如提前译后面的内容）
   }
 
@@ -232,6 +233,14 @@ export default function TranslatePane({
           <button className="icon-btn mini" title="关闭对照栏" onClick={onClose}><X size={15} /></button>
         </div>
 
+        {/* 想直接读中文：整本译成一本中文版 */}
+        {whole && !same && shown.length > 0 && (
+          <div className="tr-whole">
+            <BookText size={14} strokeWidth={1.9} />
+            <span className="grow">{whole.job ? `整本翻译${whole.job.status === 'running' && whole.job.total ? ` ${Math.round(whole.job.done / whole.job.total * 100)}%` : '进行中'}，做好后可以直接读中文版` : whole.done ? '这本书已经有中文版' : '不想一页页对照？可以把整本书译成中文版'}</span>
+            {!whole.job && <button className="btn btn-sm" onClick={whole.open}>{whole.done ? '换成中文版' : '翻译整本'}</button>}
+          </div>
+        )}
         <div className="tr-body" ref={bodyRef} style={style}>
           {!aiReady(ai) ? (
             <div className="ai-setup">

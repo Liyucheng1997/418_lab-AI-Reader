@@ -93,6 +93,15 @@ contextBridge.exposeInMainWorld('api', {
   onConvertJobs: fn => ipcRenderer.on('convert:jobs', (_e, list) => fn(list)),
   onConvertDone: fn => ipcRenderer.on('convert:done', (_e, ev) => fn(ev)),
 
+  // 整本翻译
+  bookTransList: () => invoke('book-trans:list'),
+  bookTransInspect: id => invoke('book-trans:inspect', id),
+  bookTransSource: (id, files) => invoke('book-trans:source', id, files),
+  bookTransStart: o => invoke('book-trans:start', o),
+  bookTransAction: (bookId, action) => invoke('book-trans:action', bookId, action),
+  onBookTransJobs: fn => ipcRenderer.on('book-trans:jobs', (_e, list) => fn(list)),
+  onBookTransDone: fn => ipcRenderer.on('book-trans:done', (_e, job) => fn(job)),
+
   recGet: () => invoke('rec:get'),
   zlibState: () => invoke('zlib:state'),
   zlibSave: cfg => invoke('zlib:save', cfg),

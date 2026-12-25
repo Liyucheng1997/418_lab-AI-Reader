@@ -1,7 +1,7 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Search, LayoutGrid, List, Plus, ChevronDown, FolderInput, Download, Folder, ChevronRight,
-  BookOpen, Heart, Check, X, FolderPlus, Trash2, Library as LibIcon, Cloud, HardDrive, FolderSync, FileOutput, Columns2, Network, Sparkles,
+  BookOpen, Heart, Check, X, FolderPlus, Trash2, Library as LibIcon, Cloud, HardDrive, FolderSync, FileOutput, Columns2, Network, Sparkles, Languages,
 } from 'lucide-react'
 import { useLib } from '../App.jsx'
 import { openMenu, Modal, confirmDialog, toast } from '../lib/ui.jsx'
@@ -12,7 +12,7 @@ import Conversions from './Conversions.jsx'
 import Footprint from './Footprint.jsx'
 import LibraryAssistant from './LibraryAssistant.jsx'
 import {
-  filterBooks, sortBooks, folderPath, childrenOf, countIn, formatLabel, formatsOf, formatDate, pct, isReading, isGlanced,
+  filterBooks, sortBooks, folderPath, childrenOf, countIn, formatLabel, formatsOf, formatDate, pct, isReading, isGlanced, translationSource, translationOf, looksForeign,
 } from './model.js'
 import { bookMenu, folderMenu, newFolder, folderTreeItems, addToFolder, deleteBooks, purgeBooks, toggleWishlist, linkFolder, convertBooks, convertible } from './actions.js'
 import { drag, startBookDrag, endDrag, hasFiles } from './dnd.js'
@@ -20,6 +20,7 @@ import { drag, startBookDrag, endDrag, hasFiles } from './dnd.js'
 const VIEW_TITLE = { all: '全部图书', recent: '最近阅读', unfiled: '未分类', assistant: '管家选书' }
 const STATUS_TITLE = { wishlist: '心愿清单', reading: '在读', finished: '已读完' }
 const CONV_SHORT = { queued: '排队中', paused: '已暂停', error: '转换出错', canceled: '已取消', done: '正在保存' }
+const TRANS_SHORT = { converting: '等待转换', queued: '等待翻译', paused: '翻译已暂停', error: '翻译出错' }
 // 读完一本书回到书库，还停在原来的地方：搜索词和滚动位置（视图另外记在 sessionStorage）
 const kept = { key: '', query: '', top: 0 }
 const viewKey = v => JSON.stringify([v.type, v.value, v.ids])
@@ -267,7 +268,8 @@ export default function Library() {
             <div className="grid" data-grow>
               {shown.map((b, i) => (
                 <BookCard key={b.id} book={b} index={i} selected={selSet.has(b.id)} on={on}
-                  conv={lib.conversions.length ? formatsOf(b).map(m => lib.convOf(m.id)).find(Boolean) : undefined} />
+                  conv={lib.conversions.length ? formatsOf(b).map(m => lib.convOf(m.id)).find(Boolean) : undefined}
+                  trans={lib.bookTrans.length ? formatsOf(b).map(m => lib.transOf(m.id)).find(Boolean) : undefined} />
               ))}
             </div>
           ) : (
@@ -287,6 +289,9 @@ export default function Library() {
             <button className="btn btn-sm" onClick={() => toggleWishlist(lib, selBooks)}><Heart size={14} />{selBooks.every(b => b.status === 'wishlist') ? '移出心愿清单' : '心愿清单'}</button>
             {convertible(selBooks).length > 0 && (
               <button className="btn btn-sm" onClick={() => convertBooks(lib, convertible(selBooks))}><FileOutput size={14} />转为 EPUB</button>
+            )}
+            {selBooks.some(b => looksForeign(b) && translationSource(b) && !translationOf(b)) && (
+              <button className="btn btn-sm" onClick={() => lib.openTranslate(selBooks.filter(b => translationSource(b) && !translationOf(b)))}><Languages size={14} />翻译成中文</button>
             )}
             <button className="btn btn-sm btn-danger" onClick={() => deleteBooks(lib, sel, () => setSel([]))}><Trash2 size={14} />删除</button>
             <button className="icon-btn" title="取消选择" onClick={() => setSel([])}><X size={16} /></button>
@@ -417,7 +422,7 @@ function Where({ book, inline }) {
     : <span className={inline ? 'where-inline' : 'where'} title="已在本地，可离线阅读"><HardDrive size={11} strokeWidth={2.2} />本地</span>
 }
 
-const BookCard = memo(function BookCard({ book, selected, index, conv, on }) {
+const BookCard = memo(function BookCard({ book, selected, index, conv, trans, on }) {
   return (
     <div className={`book-card ${selected ? 'selected' : ''}`} data-book={book.id} draggable onDragEnd={endDrag}
       style={{ animationDelay: Math.min(index, 24) * 18 + 'ms' }}
@@ -425,6 +430,7 @@ const BookCard = memo(function BookCard({ book, selected, index, conv, on }) {
       <div className="cover">
         <Cover book={book} />
         {conv && <span className="conv-tag" title={conv.message}><span className="spinner" />{conv.status === 'running' ? `转换中 ${Math.round(conv.percent)}%` : CONV_SHORT[conv.status] || '转换'}</span>}
+        {!conv && trans && <span className="conv-tag" title={trans.message || trans.error}><span className="spinner" />{trans.status === 'running' ? `翻译中 ${trans.total ? Math.round(trans.done / trans.total * 100) : 0}%` : TRANS_SHORT[trans.status]}</span>}
         {book.status === 'wishlist' && <span className="fav" title="心愿清单"><Heart size={12} fill="currentColor" /></span>}
         {selected && <span className="check"><Check size={14} strokeWidth={3} /></span>}
         {book.progress > 0 && book.status !== 'finished' && <div className="bar"><i style={{ width: pct(book.progress) }} /></div>}

@@ -7,6 +7,7 @@ import Reader from './reader/Reader.jsx'
 import SettingsDialog from './settings/SettingsDialog.jsx'
 import { UpdateBanner } from './settings/update.jsx'
 import MindMap from './mindmap/MindMap.jsx'
+import TranslateDialog from './library/TranslateDialog.jsx'
 import { groupBooks } from './library/model.js'
 
 const JUNK_META = /^(administrator|admin|user|unknown|anonymous|untitled|microsoft|作者|无标题|未知)\b|crack|^document\d*$|\.(docx?|pdf|indd|tex)$/i
@@ -19,6 +20,8 @@ export default function App() {
   const [readingId, setReadingId] = useState(null)
   const [readStart, setReadStart] = useState(null) // 打开时跳到哪里：{ page, fraction, compare }（换格式、对照阅读时用）
   const [conversions, setConversions] = useState([]) // PDF 转 EPUB 的任务
+  const [bookTrans, setBookTrans] = useState([]) // 整本翻译的任务
+  const [translating, setTranslating] = useState(null) // “翻译成中文版”对话框里的书
   const [settingsTab, setSettingsTab] = useState(null)
   const [mindMapId, setMindMapId] = useState(null) // 从书库打开的思维导图
   const [parsing, setParsing] = useState(0)
@@ -36,6 +39,9 @@ export default function App() {
     // PDF 转 EPUB：任务进度；转好的 EPUB 放到 PDF 旁边后书库会跟着更新（lib:changed）
     window.api.convertList().then(setConversions)
     window.api.onConvertJobs(setConversions)
+    window.api.bookTransList().then(setBookTrans)
+    window.api.onBookTransJobs(setBookTrans)
+    window.api.onBookTransDone(j => toast(j.status === 'error' ? `《${j.title}》翻译出错：${j.error}` : `《${j.titleZh || j.title}》的中文版做好了`, j.status === 'error' ? 'error' : 'success'))
     window.api.onConvertDone(ev => toast(ev.error ? `《${ev.title}》转换好了，但保存 EPUB 失败：${ev.error}` : `《${ev.title}》已转换为 EPUB`, ev.error ? 'error' : 'success'))
   }, [])
 
@@ -140,12 +146,17 @@ export default function App() {
   const grouped = useMemo(() => groupBooks(books || []), [books])
   const convByBook = useMemo(() => new Map(conversions.filter(c => !c.delivered).map(c => [c.bookId, c])), [conversions])
 
+  const transByBook = useMemo(() => new Map(bookTrans.filter(j => j.status !== 'done').flatMap(j => [...new Set([j.bookId, j.srcId, ...j.members])].filter(Boolean).map(id => [id, j]))), [bookTrans])
+
   const api = useMemo(() => ({
     ...lib,
     works: grouped.works,
     workOf: id => grouped.byId.get(id),
     conversions,
     convOf: id => convByBook.get(id),
+    bookTrans,
+    transOf: id => transByBook.get(id), // 正在翻译（或停在半路）的任务
+    openTranslate: works => setTranslating([].concat(works)),
     setBooks: books => setLib(l => ({ ...l, books })),
     setFolders: folders => setLib(l => ({ ...l, folders })),
     // 只刷新一本书的记录（读完一段回到书库时），其余几千本不动
@@ -164,10 +175,17 @@ export default function App() {
     },
     afterImport,
     parsing,
-    openBook: (id, start = null) => { setReadStart(start); setReadingId(id) },
+    openBook: (id, start = null) => {
+      // 第一次打开中文版：原书已经读了一部分，就从差不多的地方接着读
+      const b = lib.books.find(x => x.id === id)
+      const src = b?.translatedFrom && !b.location && lib.books.find(x => x.id === b.translatedFrom)
+      if (src && start?.fraction == null && !start?.page && src.progress > 0.02 && src.progress < 0.98) start = { ...start, fraction: src.progress }
+      setReadStart(start)
+      setReadingId(id)
+    },
     openMindMap: id => setMindMapId(id),
     openSettings: (tab = 'general') => setSettingsTab(tab),
-  }), [lib, afterImport, parsing, grouped, conversions, convByBook])
+  }), [lib, afterImport, parsing, grouped, conversions, convByBook, bookTrans, transByBook])
 
   if (!lib) return null
   const reading = readingId && lib.books.find(b => b.id === readingId)
@@ -183,6 +201,7 @@ export default function App() {
         <MindMap key={mindBook.id} record={mindBook} onClose={() => setMindMapId(null)}
           onOpenBook={() => { setMindMapId(null); setReadingId(mindBook.id) }} />
       )}
+      {translating && <TranslateDialog works={translating} onClose={() => setTranslating(null)} />}
       {settingsTab && <SettingsDialog tab={settingsTab} onClose={() => setSettingsTab(null)} />}
       <UpdateBanner />
       <UIHost />

@@ -51,6 +51,11 @@ const DEFAULT_SETTINGS = {
     subFallback: true, // 订阅不可用或额度用完时改用 API Key
     translateModel: 'sonnet', // 翻译对照用的订阅模型：留空跟随上面的 subModel，或 haiku / sonnet / opus
   },
+  // 整本翻译成中文版
+  translate: {
+    model: 'sonnet', // 订阅用的模型：haiku | sonnet | opus（没走订阅时用上面配置的模型）
+    layout: 'zh', // zh 纯中文 | bi 每段下面附原文
+  },
   // PDF 转 EPUB：用本机“PDF 电子书转换”项目的引擎（MinerU OCR + Claude 校对）
   convert: {
     engineDir: '', // 留空自动找“PDF 电子书转换”项目（487_PDF电子书转换）
@@ -173,6 +178,8 @@ class Store {
     fs.rmSync(path.join(this.chatDir, bookId + '.json'), { force: true })
     fs.rmSync(path.join(this.mindDir, bookId + '.json'), { force: true })
     fs.rmSync(path.join(this.transDir, bookId + '.json'), { force: true })
+    fs.rmSync(path.join(this.transDir, bookId + '.book.json'), { force: true })
+    fs.rmSync(this.sourceEpub(bookId), { force: true })
   }
   getTranslations(bookId) {
     try { return JSON.parse(fs.readFileSync(path.join(this.transDir, bookId + '.json'), 'utf8')) } catch { return {} }
@@ -184,6 +191,27 @@ class Store {
     fs.writeFileSync(file + '.tmp', JSON.stringify({ ...this.getTranslations(bookId), ...entries }))
     fs.renameSync(file + '.tmp', file)
   }
+  // 整本翻译：译名表 + 每段的译文（带格式标记），断点续译和换版式都靠它
+  getBookTranslation(bookId) {
+    try { return JSON.parse(fs.readFileSync(path.join(this.transDir, bookId + '.book.json'), 'utf8')) } catch { return null }
+  }
+  setBookTranslation(bookId, doc) {
+    const file = path.join(this.transDir, bookId + '.book.json')
+    if (!doc) return fs.rmSync(file, { force: true })
+    writeSafe(file, JSON.stringify(doc))
+  }
+  // 整本翻译的译文并入“翻译对照”的缓存（键要和 src/reader/segments.js 的 fingerprint 一致）；pairs：[[原文, 译文]]
+  shareTranslations(bookId, pairs) {
+    const entries = {}
+    for (const [text, zh] of pairs) {
+      let h = 0x811c9dc5
+      for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) }
+      entries[`中文:${(h >>> 0).toString(36)}.${text.length.toString(36)}`] = zh
+    }
+    this.addTranslations(bookId, entries)
+  }
+  // MOBI、AZW3 等格式翻译前先整理成的 EPUB（只给翻译用，不进书库）
+  sourceEpub(bookId) { return path.join(this.transDir, bookId + '.source.epub') }
   getMindMap(bookId) {
     try { return JSON.parse(fs.readFileSync(path.join(this.mindDir, bookId + '.json'), 'utf8')) } catch { return null }
   }

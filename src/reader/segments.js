@@ -5,7 +5,7 @@ const leafCache = new WeakMap()
 export const clean = s => (s || '').replace(/\s+/g, ' ').trim()
 
 // 一章里所有“叶子”文字块（里面不再套别的块）
-function leafBlocks(doc) {
+export function leafBlocks(doc) {
   let list = leafCache.get(doc)
   if (!list) {
     list = [...doc.body.querySelectorAll(BLOCKS)]

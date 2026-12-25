@@ -186,7 +186,8 @@ async function streamChat(cfg, payload, onDelta, signal) {
     let got = false
     try { return await streamSubscription(cfg, payload, t => { got = true; onDelta(t) }, signal) }
     catch (e) {
-      if (signal?.aborted || got || !cfg.subFallback || !cfg.apiKey) throw e
+      // noFallback：整本翻译这种大活，订阅额度用完就停下等，不悄悄改用按量付费的 API Key
+      if (signal?.aborted || got || !cfg.subFallback || !cfg.apiKey || payload.noFallback) throw e
       console.warn('Claude 订阅不可用，改用 API Key：', e.message)
     }
   }

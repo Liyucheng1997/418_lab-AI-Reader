@@ -6,7 +6,7 @@ import {
 import { useLib } from '../App.jsx'
 import { loadFoliate, openBookRecord } from '../lib/foliate.js'
 import { toast, openMenu } from '../lib/ui.jsx'
-import { formatsOf, FORMAT_LABEL, pct as pctText } from '../library/model.js'
+import { formatsOf, editionLabel, isTwin, translationOf, translationSource, looksForeign, pct as pctText } from '../library/model.js'
 import { convertBooks } from '../library/actions.js'
 import { pageMapOf, positionOf, goToPosition } from './pagemap.js'
 import ComparePane from './ComparePane.jsx'
@@ -62,10 +62,18 @@ export default function Reader({ book: record, start, onClose }) {
 
   // ---------- 同一本书的其他格式：换着读、两栏对照 ----------
   const siblings = formatsOf(lib.workOf(record.id) || record).filter(m => m.id !== record.id)
-  // 对照的另一边：读 EPUB 等时是原版 PDF，读 PDF 时是 EPUB
-  const counterpart = isPdf
-    ? siblings.find(m => m.format === 'epub') || siblings.find(m => !['pdf', 'cbz'].includes(m.format))
-    : siblings.find(m => m.format === 'pdf')
+  const work = lib.workOf(record.id) || record
+  // 对照的另一边：译本对原书（逐段对应），EPUB 对原版 PDF，PDF 对中文版或 EPUB；有几种可选时能在对照栏里换
+  const choices = [
+    ...siblings.filter(m => isTwin(m, record)),
+    ...siblings.filter(m => isPdf ? !['pdf', 'cbz'].includes(m.format) && m.translatedFrom : m.format === 'pdf'),
+    ...siblings.filter(m => isPdf && !['pdf', 'cbz'].includes(m.format) && !m.translatedFrom),
+  ].filter((m, i, a) => a.indexOf(m) === i)
+  const [cmpId, setCmpId] = useState(null)
+  const counterpart = choices.find(m => m.id === cmpId) || choices[0]
+  const zhEdition = record.translatedFrom ? null : translationOf(work) // 这本外文书已有的中文版
+  const transJob = lib.transOf(record.id)
+  const canTranslate = !record.translatedFrom && !!translationSource(work)
   // 对照栏：source = 并排打开另一种格式（原版 PDF）；translate = 这一页的 AI 译文 + 选中词句的讲解
   const [cmp, setCmpRaw] = useState(null)
   const cmpRef = useRef(null)
@@ -73,7 +81,7 @@ export default function Reader({ book: record, start, onClose }) {
   const setCmp = mode => { setCmpRaw(mode); if (mode) localStorage.setItem('cmp-mode', mode) }
   const togglePane = mode => setCmp(cmpRef.current === mode ? null : mode)
   const paneModes = [
-    counterpart && ['source', `${isPdf ? '对照' : '原文'} ${FORMAT_LABEL[counterpart.format] || ''}`, FileText],
+    counterpart && ['source', counterpart.translatedFrom ? editionLabel(counterpart) : `${isPdf ? '对照' : '原文'}${choices.length > 1 ? '' : ' ' + editionLabel(counterpart)}`, FileText],
     ['translate', '翻译', Languages],
   ].filter(Boolean)
   const [autoLookup, setAutoLookupRaw] = useState(() => localStorage.getItem('tr-autolookup') !== '0') // 选中词句就在对照栏里讲解
@@ -211,7 +219,7 @@ export default function Reader({ book: record, start, onClose }) {
       // 从另一种格式换过来：跳到那边读到的位置，而不是这种格式上次读到的地方
       const jump = start && (start.page || start.fraction != null)
       await view.init({ lastLocation: jump ? null : record.location || null, showTextStart: !jump && !record.location })
-      if (jump) await goToPosition(view, isPdf, pageMapRef.current, start)
+      if (jump) await goToPosition(view, isPdf, pageMapRef.current, start, start.twin)
       if (disposed) return
       setReady(true)
       if (start?.compare) setCmp(counterpart ? 'source' : 'translate')
@@ -840,17 +848,19 @@ export default function Reader({ book: record, start, onClose }) {
   const release = () => { if (scrub != null) { markJump(); viewRef.current?.goToFraction(scrub); setScrub(null) } }
   const mainPos = useMemo(() => positionOf(loc, isPdf, pageMapRef.current), [loc])
   // 换一种格式接着读：跳到现在读到的位置
-  const switchTo = (m, pos = here(), extra) => lib.openBook(m.id, { ...pos, ...extra })
+  const switchTo = (m, pos = here(), extra) => lib.openBook(m.id, { ...pos, twin: isTwin(m, record), ...extra })
   const formatMenu = e => {
     const r = e.currentTarget.getBoundingClientRect()
     openMenu({ clientX: r.left, clientY: r.bottom + 6 }, [
       { header: '换一种格式接着读' },
-      { label: `${FORMAT_LABEL[record.format] || record.format}（正在读）`, check: true, disabled: true },
+      { label: `${editionLabel(record)}（正在读）`, check: true, disabled: true },
       ...siblings.map(m => ({
-        label: `${FORMAT_LABEL[m.format] || m.format.toUpperCase()}${m.progress > 0 ? ` · 上次读到 ${pctText(m.progress)}` : ''}`,
+        label: `${editionLabel(m)}${m.progress > 0 ? ` · 上次读到 ${pctText(m.progress)}` : ''}`,
         onClick: () => switchTo(m),
       })),
-    ])
+      canTranslate && !zhEdition && { sep: true },
+      canTranslate && !zhEdition && { label: transJob ? '正在翻译成中文版…' : '翻译成中文版…', icon: Languages, disabled: !!transJob, onClick: () => lib.openTranslate(work) },
+    ].filter(Boolean))
   }
 
   return (
@@ -863,9 +873,9 @@ export default function Reader({ book: record, start, onClose }) {
         </div>
         <div className="r-title">
           <span className="t">{title}</span>
-          {siblings.length > 0 && (
-            <button className="fmt-pill no-drag" title="这本书还有其他格式，点击换一种接着读" onClick={formatMenu}>
-              {FORMAT_LABEL[record.format] || record.format.toUpperCase()}<ChevronDown size={12} strokeWidth={2.2} />
+          {(siblings.length > 0 || (canTranslate && looksForeign(record))) && (
+            <button className="fmt-pill no-drag" title={siblings.length ? '这本书还有其他格式，点击换一种接着读' : '翻译成中文版'} onClick={formatMenu}>
+              {editionLabel(record)}<ChevronDown size={12} strokeWidth={2.2} />
             </button>
           )}
           {loc?.tocItem?.label && <span className="c">{loc.tocItem.label}</span>}
@@ -881,12 +891,12 @@ export default function Reader({ book: record, start, onClose }) {
             {speaking ? <Square size={15} fill="currentColor" /> : <Volume2 size={17} strokeWidth={1.75} />}
           </button>
           {counterpart && (
-            <button className={`icon-btn ${cmp === 'source' ? 'on' : ''}`} title={`${isPdf ? '对照 EPUB' : '对照原文 PDF'}：两栏并排，翻页同步 (Ctrl+\\)`} onClick={() => togglePane('source')}><Columns2 size={17} strokeWidth={1.75} /></button>
+            <button className={`icon-btn ${cmp === 'source' ? 'on' : ''}`} title={`对照${counterpart.translatedFrom ? '' : '原文 '}${editionLabel(counterpart)}：两栏并排，翻页同步 (Ctrl+\\)`} onClick={() => togglePane('source')}><Columns2 size={17} strokeWidth={1.75} /></button>
           )}
           <button className={`icon-btn ${cmp === 'translate' ? 'on' : ''}`} title={`翻译对照：这一页译成${lib.settings.ai.targetLang}并排显示，选中词句直接讲解 (Ctrl+T)`} onClick={() => togglePane('translate')}><Languages size={17} strokeWidth={1.75} /></button>
-          {isPdf && !siblings.some(m => m.format === 'epub') && (
-            <button className={`icon-btn ${conv ? 'on' : ''}`} title={conv ? '正在转换为 EPUB，可以在书库的“格式转换”里看进度' : '转换为 EPUB：可调字体、可复制做笔记，转好后能和原文两栏对照'}
-              onClick={() => conv ? toast('正在转换，可以在书库左侧“格式转换”里看进度') : convertBooks(lib, [record])}><FileOutput size={17} strokeWidth={1.75} /></button>
+          {isPdf && !siblings.some(m => m.format === 'epub' && !m.translatedFrom) && (
+            <button className={`icon-btn ${conv ? 'on' : ''}`} title={conv ? '正在转换为 EPUB，可以在书库的“转换与翻译”里看进度' : '转换为 EPUB：可调字体、可复制做笔记，转好后能和原文两栏对照'}
+              onClick={() => conv ? toast('正在转换，可以在书库左侧“转换与翻译”里看进度') : convertBooks(lib, [record])}><FileOutput size={17} strokeWidth={1.75} /></button>
           )}
           <button className={`icon-btn ${mindOpen ? 'on' : ''}`} title="思维导图：人物、关系、概念" onClick={() => setMindOpen(true)}><Network size={17} strokeWidth={1.75} /></button>
           <button className="icon-btn" title="全屏 (F11)" onClick={toggleFull}>{full ? <Minimize size={17} strokeWidth={1.75} /> : <Maximize size={17} strokeWidth={1.75} />}</button>
@@ -927,13 +937,14 @@ export default function Reader({ book: record, start, onClose }) {
           <TranslatePane record={record} getSegments={getSegments} locKey={`${loc?.cfi}|${loc?.index}|${segTick}`} hoverText={hoverKey}
             lookup={lookup} autoLookup={autoLookup} setAutoLookup={setAutoLookup} onSaveNote={saveAINote}
             modes={paneModes} setMode={setCmp} rs={rs} theme={theme} chapter={loc?.tocItem?.label}
+            whole={canTranslate && { done: !!zhEdition, job: transJob, open: () => zhEdition ? switchTo(zhEdition) : lib.openTranslate(work) }}
             width={cmpWidth} setWidth={setCmpWidth} onClose={() => setCmp(null)} />
         )}
         {cmp === 'source' && counterpart && (
-          <ComparePane key={counterpart.id} record={counterpart} position={mainPos} mainExact={isPdf || !!pageMapRef.current} rs={rs} appDark={appDark}
+          <ComparePane key={counterpart.id} record={counterpart} twin={isTwin(counterpart, record)} choices={choices} onChoose={m => setCmpId(m.id)} position={mainPos} mainExact={isPdf || !!pageMapRef.current} rs={rs} appDark={appDark}
             modes={paneModes} setMode={setCmp}
             width={cmpWidth} setWidth={setCmpWidth}
-            onLocate={pos => { markJump(); goToPosition(viewRef.current, isPdf, pageMapRef.current, pos) }}
+            onLocate={pos => { markJump(); goToPosition(viewRef.current, isPdf, pageMapRef.current, pos, isTwin(counterpart, record)) }}
             onSwitch={pos => switchTo(counterpart, pos || here(), { compare: true })}
             onClose={() => setCmp(null)} />
         )}

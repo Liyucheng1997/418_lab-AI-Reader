@@ -1,16 +1,17 @@
 // 对照阅读：在正文旁边并排打开同一本书的另一种格式（读 EPUB 时看原版 PDF，反过来也行），翻页跟着正文走
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, X, Link2, Unlink2, LocateFixed, Maximize, ArrowLeftRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ChevronDown, X, Link2, Unlink2, LocateFixed, Maximize, ArrowLeftRight } from 'lucide-react'
 import { loadFoliate, openBookRecord } from '../lib/foliate.js'
-import { FORMAT_LABEL } from '../library/model.js'
+import { openMenu } from '../lib/ui.jsx'
+import { editionLabel } from '../library/model.js'
 import { PaneTabs, usePaneResize } from './paneShared.jsx'
 import { bookCSS, resolveTheme } from './theme.js'
 import { pageMapOf, positionOf, goToPosition } from './pagemap.js'
 import { createEdgeWheel } from './edgeWheel.js'
 
-const keyOf = pos => !pos ? '' : pos.page ? 'p' + pos.page : 'f' + (pos.fraction || 0).toFixed(4)
+const keyOf = (pos, twin) => !pos ? '' : twin && pos.block ? `b${pos.block.index}:${pos.block.n}:${pos.block.at.toFixed(2)}` : pos.page ? 'p' + pos.page : 'f' + (pos.fraction || 0).toFixed(4)
 
-export default function ComparePane({ record, position, mainExact, onLocate, onSwitch, onClose, modes, setMode, rs, appDark, width, setWidth }) {
+export default function ComparePane({ record, twin, choices, onChoose, position, mainExact, onLocate, onSwitch, onClose, modes, setMode, rs, appDark, width, setWidth }) {
   const stageRef = useRef()
   const paneRef = useRef()
   const viewRef = useRef()
@@ -35,8 +36,8 @@ export default function ComparePane({ record, position, mainExact, onLocate, onS
   const sync = () => {
     const pos = posRef.current
     if (!viewRef.current || !pos) return
-    synced.current = keyOf(pos)
-    goToPosition(viewRef.current, isPdf, mapRef.current, pos)
+    synced.current = keyOf(pos, twin)
+    goToPosition(viewRef.current, isPdf, mapRef.current, pos, twin)
   }
 
   // ---------- 打开 ----------
@@ -95,7 +96,7 @@ export default function ComparePane({ record, position, mainExact, onLocate, onS
   useEffect(() => { applyLayout() }, [rs, appDark, zoom])
 
   // ---------- 跟着正文翻页 ----------
-  const posKey = keyOf(position)
+  const posKey = keyOf(position, twin)
   useEffect(() => {
     if (ready && follow && posKey !== synced.current) sync()
   }, [posKey, follow, ready])
@@ -122,9 +123,9 @@ export default function ComparePane({ record, position, mainExact, onLocate, onS
     else if (['ArrowRight', 'PageDown', 'ArrowDown', ' '].includes(e.key)) { e.preventDefault(); e.stopPropagation(); viewRef.current?.next() }
   }
 
-  const fmt = FORMAT_LABEL[record.format] || record.format.toUpperCase()
+  const fmt = editionLabel(record)
   const here = loc && (isPdf ? `${loc.index + 1} / ${loc.total ?? '?'} 页` : `${Math.round(loc.fraction * 1000) / 10}%`)
-  const exact = isPdf ? mainExact : !!mapRef.current // 能按原书页码精确对上，还是只能按进度大致对齐
+  const exact = twin || (isPdf ? mainExact : !!mapRef.current) // 能按原书页码精确对上，还是只能按进度大致对齐
 
   return (
     <div className="cmp-pane" ref={paneRef} style={{ flexBasis: `${width * 100}%` }}>
@@ -132,6 +133,12 @@ export default function ComparePane({ record, position, mainExact, onLocate, onS
       <div className="cmp-card">
       <div className="cmp-head">
         <PaneTabs modes={modes} mode="source" setMode={setMode} />
+        {choices.length > 1 && (
+          <button className="fmt-pill" title="换一种来对照" onClick={e => {
+            const r = e.currentTarget.getBoundingClientRect()
+            openMenu({ clientX: r.left, clientY: r.bottom + 6 }, choices.map(m => ({ label: editionLabel(m), check: m.id === record.id, onClick: () => onChoose(m) })))
+          }}>{fmt}<ChevronDown size={12} strokeWidth={2.2} /></button>
+        )}
         {ready && !exact && <span className="cmp-hint" title="这本 EPUB 里没有原书页码标记（不是用“转换为 EPUB”生成的），只能按阅读进度的比例大致对齐，再手动翻页微调">按进度大致对齐</span>}
         <span className="grow" />
         <button className="icon-btn mini" title="上一页" onClick={() => turn(-1)}><ChevronLeft size={16} /></button>

@@ -22,7 +22,9 @@ function workKey(b) {
 // 合并后的“一本书”：以最近读过的那种格式为主（没读过就按 FORMAT_RANK），formats 是它的全部文件记录
 function makeWork(members) {
   const formats = [...members].sort((a, b) => rank(a.format) - rank(b.format))
-  const primary = formats.filter(m => m.lastReadAt > 0).sort((a, b) => b.lastReadAt - a.lastReadAt)[0] || formats[0]
+  // 刚译好的中文版排到最前：点开这本书就是中文版；之后读了哪种，就以哪种为准
+  const at = m => Math.max(m.lastReadAt || 0, m.translatedAt || 0)
+  const primary = formats.filter(at).sort((a, b) => at(b) - at(a))[0] || formats[0]
   const covered = primary.cover ? primary : formats.find(m => m.cover)
   return {
     ...primary,
@@ -67,7 +69,23 @@ export const isReading = b => b.status === 'reading' && ((b.readSec || 0) >= 120
 export const isGlanced = b => b.status === 'reading' && (b.readSec || 0) < 120 && (b.progress || 0) < 0.05
 
 export const formatsOf = b => b.formats || [b]
-export const formatLabel = b => [...new Set(formatsOf(b).map(m => FORMAT_LABEL[m.format] || m.format.toUpperCase()))].join(' · ')
+// 一个文件叫什么：整本翻译出来的叫“中文版 / 双语版”，其余按格式
+export const editionLabel = m => m.translatedFrom ? (m.layout === 'bi' ? '双语版' : '中文版') : FORMAT_LABEL[m.format] || m.format.toUpperCase()
+export const formatLabel = b => [...new Set(formatsOf(b).map(editionLabel).sort((a, b) => /版$/.test(b) - /版$/.test(a)))].join(' · ')
+
+// ---------- 整本翻译 ----------
+export const translationOf = b => formatsOf(b).filter(m => m.translatedFrom).sort((a, b) => (a.layout === 'bi') - (b.layout === 'bi'))[0]
+// 从哪个文件译：EPUB 最好，其次是别的可重排格式，只有 PDF 就先转换
+const SOURCE_RANK = ['epub', 'azw3', 'azw', 'mobi', 'fb2', 'fbz', 'txt', 'pdf']
+export const translationSource = b => formatsOf(b).filter(m => !m.translatedFrom && SOURCE_RANK.includes(m.format))
+  .sort((a, b) => SOURCE_RANK.indexOf(a.format) - SOURCE_RANK.indexOf(b.format))[0]
+// 看书名像不像外文书（决定“翻译成中文版”放在右键菜单的显眼处还是收进子菜单）
+export const looksForeign = b => {
+  const names = formatsOf(b).filter(m => !m.translatedFrom).map(m => m.title + ' ' + m.fileName).join(' ')
+  return !/\p{Script=Han}/u.test(names) || /[\u3040-\u30ff\uac00-\ud7af]/.test(names)
+}
+// 译本和它的原书段落一一对应，换着读、对照看都能精确到段
+export const isTwin = (a, b) => !!a && !!b && a.id !== b.id && (a.translatedFrom === b.id || b.translatedFrom === a.id || (!!a.translatedFrom && a.translatedFrom === b.translatedFrom))
 
 export function childrenOf(folders, parentId) {
   return folders.filter(f => (f.parentId || null) === (parentId || null)).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
