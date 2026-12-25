@@ -96,6 +96,7 @@ contextBridge.exposeInMainWorld('api', {
   // 整本翻译
   bookTransList: () => invoke('book-trans:list'),
   bookTransInspect: id => invoke('book-trans:inspect', id),
+  bookTransNames: srcId => invoke('book-trans:names', srcId),
   bookTransSource: (id, files) => invoke('book-trans:source', id, files),
   bookTransStart: o => invoke('book-trans:start', o),
   bookTransAction: (bookId, action) => invoke('book-trans:action', bookId, action),

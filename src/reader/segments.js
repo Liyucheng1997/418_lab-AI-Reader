@@ -15,6 +15,20 @@ export function leafBlocks(doc) {
   return list
 }
 
+// 鼠标下面是哪一段
+export function blockUnder(doc, target) {
+  const all = leafBlocks(doc)
+  let el = target
+  while (el && !all.includes(el)) el = el.parentElement
+  return el || null
+}
+// 这一章里的一段，在另一种语言的同一章里是哪一段（两边段落数一致才算对得上）
+export function twinBlock(el, otherDoc) {
+  if (!otherDoc?.body) return null
+  const mine = leafBlocks(el.ownerDocument), theirs = leafBlocks(otherDoc)
+  return mine.length === theirs.length ? theirs[mine.indexOf(el)] || null : null
+}
+
 // 段落指纹（FNV-1a）：同样的文字得到同样的 key
 export function fingerprint(text) {
   let h = 0x811c9dc5

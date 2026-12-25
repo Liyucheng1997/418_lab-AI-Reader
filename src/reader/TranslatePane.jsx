@@ -2,12 +2,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import { X, RotateCw, Pause, Play, Copy, NotebookPen, ChevronLeft, ChevronRight, MousePointerClick, KeyRound, Quote, BookText } from 'lucide-react'
+import { X, RotateCw, Pause, Play, Copy, NotebookPen, ChevronLeft, ChevronRight, MousePointerClick, KeyRound, Quote, BookText, Highlighter } from 'lucide-react'
 import { useLib } from '../App.jsx'
 import { toast } from '../lib/ui.jsx'
 import { aiReady } from '../lib/ai.js'
 import { FONTS } from './theme.js'
 import { PaneTabs, usePaneResize } from './paneShared.jsx'
+import { hoverPair, clearPair } from './sentences.js'
 import { fingerprint, hasLetters, alreadyIn, parseNumbered } from './segments.js'
 
 const uid = () => Math.random().toString(36).slice(2, 10)
@@ -15,7 +16,7 @@ const md = text => DOMPurify.sanitize(marked.parse(text || '', { breaks: true })
 const MAX_CHARS = 7000 // 一次请求最多送这么多原文
 
 export default function TranslatePane({
-  record, getSegments, locKey, hoverText, lookup, autoLookup, setAutoLookup, onSaveNote, onClose,
+  record, partner, pairOn, setPairOn, getSegments, locKey, hoverText, lookup, autoLookup, setAutoLookup, onSaveNote, onClose,
   modes, setMode, rs, theme, width, setWidth, chapter, whole,
 }) {
   const lib = useLib()
@@ -150,16 +151,19 @@ export default function TranslatePane({
     refresh(true)
   }
 
-  // ---------- 鼠标停在译文上：原文里对应的那一段亮起来 ----------
-  const lit = useRef(null)
-  const light = seg => {
-    if (lit.current) { lit.current.el.style.backgroundColor = lit.current.bg; lit.current.el.style.borderRadius = lit.current.radius; lit.current = null }
-    if (!seg?.el?.isConnected) return
-    lit.current = { el: seg.el, bg: seg.el.style.backgroundColor, radius: seg.el.style.borderRadius }
-    seg.el.style.setProperty('background-color', 'rgba(10, 132, 255, 0.14)', 'important')
-    seg.el.style.borderRadius = '4px'
+  // ---------- 逐句对照：鼠标停在译文或原文的一句上，两边对应的句子一起亮 ----------
+  const segsRef = useRef(segs)
+  segsRef.current = segs
+  const divOf = key => bodyRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]:not(.wait):not(.live):not(.plain)`)
+  useEffect(() => {
+    const mine = { find: el => { const s = segsRef.current.find(s => s.el === el); return s ? divOf(s.key) : null }, show: () => {} }
+    partner.current = mine
+    return () => { if (partner.current === mine) partner.current = null; clearPair() }
+  }, [])
+  const onHover = (e, s) => {
+    if (!pairOn || e.buttons || !s.el?.isConnected || partial?.key === s.key) return
+    hoverPair({ el: e.currentTarget, target: e.target, x: e.clientX, y: e.clientY, other: s.el })
   }
-  useEffect(() => () => light(null), [])
   // 反过来：鼠标停在原文的某一段，译文里对应的那段亮起来并滚到看得见的地方
   useEffect(() => {
     if (!hoverKey) return
@@ -225,6 +229,8 @@ export default function TranslatePane({
           <span className="fmt-tag" title="译成什么语言，可以在“设置 → AI 助手”里改">{lang}</span>
           <span className="grow" />
           {busy && <span className="tr-busy"><span className="spinner" />翻译中</span>}
+          <button className={`icon-btn mini ${pairOn ? 'on' : ''}`} title={pairOn ? '鼠标停在一句上，两边对应的句子一起亮（点击关闭）' : '逐句对照：鼠标停在一句上，两边对应的句子一起亮'}
+            onClick={() => setPairOn(!pairOn)}><Highlighter size={14} strokeWidth={1.9} /></button>
           <button className={`icon-btn mini ${autoLookup ? 'on' : ''}`} title={autoLookup ? '选中词句就在这里翻译、讲解（点击关闭）' : '选中词句时不自动讲解（点击打开）'}
             onClick={() => setAutoLookup(!autoLookup)}><MousePointerClick size={15} strokeWidth={1.9} /></button>
           <button className={`icon-btn mini ${auto ? 'on' : ''}`} title={auto ? '翻到哪页译到哪页（点击暂停，省额度）' : '已暂停自动翻译（点击恢复）'}
@@ -292,7 +298,7 @@ export default function TranslatePane({
                           : null
                       }
                       return (
-                        <div key={i} data-key={s.key} className={cls} onMouseEnter={() => light(s)} onMouseLeave={() => light(null)}>
+                        <div key={i} data-key={s.key} className={cls} onMouseMove={e => onHover(e, s)} onMouseLeave={clearPair}>
                           {s.label && <div className="tr-page">{s.label}</div>}
                           {text.split(/\n{2,}/).map((p, j) => <p key={j}>{p}</p>)}
                         </div>

@@ -1,6 +1,6 @@
 // 对照阅读：在正文旁边并排打开同一本书的另一种格式（读 EPUB 时看原版 PDF，反过来也行），翻页跟着正文走
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, ChevronDown, X, Link2, Unlink2, LocateFixed, Maximize, ArrowLeftRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ChevronDown, X, Highlighter, Link2, Unlink2, LocateFixed, Maximize, ArrowLeftRight } from 'lucide-react'
 import { loadFoliate, openBookRecord } from '../lib/foliate.js'
 import { openMenu } from '../lib/ui.jsx'
 import { editionLabel } from '../library/model.js'
@@ -8,10 +8,12 @@ import { PaneTabs, usePaneResize } from './paneShared.jsx'
 import { bookCSS, resolveTheme } from './theme.js'
 import { pageMapOf, positionOf, goToPosition } from './pagemap.js'
 import { createEdgeWheel } from './edgeWheel.js'
+import { blockUnder, twinBlock } from './segments.js'
+import { hoverPair, clearPair } from './sentences.js'
 
 const keyOf = (pos, twin) => !pos ? '' : twin && pos.block ? `b${pos.block.index}:${pos.block.n}:${pos.block.at.toFixed(2)}` : pos.page ? 'p' + pos.page : 'f' + (pos.fraction || 0).toFixed(4)
 
-export default function ComparePane({ record, twin, choices, onChoose, position, mainExact, onLocate, onSwitch, onClose, modes, setMode, rs, appDark, width, setWidth }) {
+export default function ComparePane({ record, partner, mainDoc, pairOn, setPairOn, twin, choices, onChoose, position, mainExact, onLocate, onSwitch, onClose, modes, setMode, rs, appDark, width, setWidth }) {
   const stageRef = useRef()
   const paneRef = useRef()
   const viewRef = useRef()
@@ -32,6 +34,37 @@ export default function ComparePane({ record, twin, choices, onChoose, position,
   const edgeWheel = useRef(createEdgeWheel()).current
   const zoomRef = useRef(zoom)
   zoomRef.current = zoom
+
+  // ---------- 逐句对照 ----------
+  const pairRef = useRef(pairOn)
+  pairRef.current = pairOn && twin
+  const showTimer = useRef()
+  useEffect(() => {
+    if (!twin) return
+    const mine = {
+      find: (el, index) => twinBlock(el, viewRef.current?.renderer?.getContents?.().find(c => c.index === index)?.doc),
+      // 对应的句子不在眼前（两种语言长短不同，常常差半页）：停一小会儿就把对照栏翻过去；正文这边从不自己动
+      show: range => {
+        clearTimeout(showTimer.current)
+        showTimer.current = setTimeout(() => {
+          const stage = stageRef.current?.getBoundingClientRect()
+          const frame = range.startContainer.ownerDocument.defaultView?.frameElement?.getBoundingClientRect()
+          const r = [...range.getClientRects()].find(x => x.width > 0)
+          if (!stage || !frame || !r) return
+          const x = frame.left + r.left + 2, y = frame.top + r.top + r.height / 2
+          if (x < stage.left || x > stage.right || y < stage.top + 8 || y > stage.bottom - 8) viewRef.current?.renderer?.scrollToAnchor(range)
+        }, 350)
+      },
+    }
+    partner.current = mine
+    return () => { clearTimeout(showTimer.current); if (partner.current === mine) partner.current = null; clearPair() }
+  }, [twin])
+  const onHover = (ev, doc, index) => {
+    if (!pairRef.current || ev.buttons) return
+    const el = blockUnder(doc, ev.target)
+    if (!el) return clearPair()
+    hoverPair({ el, target: ev.target, x: ev.clientX, y: ev.clientY, other: twinBlock(el, mainDoc(index)) })
+  }
 
   const sync = () => {
     const pos = posRef.current
@@ -59,7 +92,9 @@ export default function ComparePane({ record, twin, choices, onChoose, position,
         })
       })
       view.addEventListener('load', e => {
-        const { doc } = e.detail
+        const { doc, index } = e.detail
+        doc.addEventListener('mousemove', ev => onHover(ev, doc, index))
+        doc.documentElement.addEventListener('mouseleave', clearPair)
         doc.addEventListener('wheel', onWheel, { passive: false })
         doc.addEventListener('keydown', onKey)
       })
@@ -144,6 +179,9 @@ export default function ComparePane({ record, twin, choices, onChoose, position,
         <button className="icon-btn mini" title="上一页" onClick={() => turn(-1)}><ChevronLeft size={16} /></button>
         <span className="cmp-page tabular">{here || '…'}</span>
         <button className="icon-btn mini" title="下一页" onClick={() => turn(1)}><ChevronRight size={16} /></button>
+        {twin && (
+          <button className={`icon-btn mini ${pairOn ? 'on' : ''}`} title={pairOn ? '鼠标停在一句上，两边对应的句子一起亮（点击关闭）' : '逐句对照：鼠标停在一句上，两边对应的句子一起亮'} onClick={() => setPairOn(!pairOn)}><Highlighter size={14} strokeWidth={1.9} /></button>
+        )}
         <button className={`icon-btn mini ${follow ? 'on' : ''}`} title={follow ? '正在跟着正文翻页（点击取消）' : '跟着正文翻页'} onClick={() => setFollow(v => !v)}>
           {follow ? <Link2 size={15} strokeWidth={1.9} /> : <Unlink2 size={15} strokeWidth={1.9} />}
         </button>

@@ -678,6 +678,7 @@ function setupIpc() {
   // ---------- 整本翻译成中文版 ----------
   h('book-trans:list', () => translator.list())
   h('book-trans:inspect', id => translator.inspect(id))
+  h('book-trans:names', srcId => store.getBookTranslation(srcId)?.brief?.glossary || [])
   h('book-trans:action', (bookId, action) => translator.action(bookId, action))
   // MOBI、AZW3、TXT 等：阅读器解析好的内容整理成 EPUB，之后和普通 EPUB 一样翻译
   h('book-trans:source', (id, files) => {

@@ -11,7 +11,8 @@ import { convertBooks } from '../library/actions.js'
 import { pageMapOf, positionOf, goToPosition } from './pagemap.js'
 import ComparePane from './ComparePane.jsx'
 import TranslatePane from './TranslatePane.jsx'
-import { visibleSegments, blockTextOf, clean } from './segments.js'
+import { visibleSegments, blockTextOf, clean, blockUnder, twinBlock } from './segments.js'
+import { hoverPair, clearPair, setNames } from './sentences.js'
 import { bookCSS, resolveTheme, colorOf, isAppDark } from './theme.js'
 import { Narrator, sentencesFromRange, splitSentences, itemsFrom } from './tts.js'
 import { applyOcrLayer, usableText, ocrPageText } from './ocrLayer.js'
@@ -89,6 +90,24 @@ export default function Reader({ book: record, start, onClose }) {
   autoLookupRef.current = autoLookup
   const setAutoLookup = v => { setAutoLookupRaw(v); localStorage.setItem('tr-autolookup', v ? '1' : '0') }
   const [lookup, setLookup] = useState(null) // { id, text, context, cfi, index }
+  // 逐句对照：鼠标停在哪一句，原文和译文里对应的那句一起亮
+  const [pairOn, setPairOnRaw] = useState(() => localStorage.getItem('pair-hover') !== '0')
+  const pairOnRef = useRef(pairOn)
+  pairOnRef.current = pairOn
+  const setPairOn = v => { setPairOnRaw(v); localStorage.setItem('pair-hover', v ? '1' : '0'); if (!v) clearPair() }
+  const partner = useRef(null) // 对照栏登记的：{ find(正文里的一段, 第几章) → 对照栏里的那一段, show(range) }
+  useEffect(() => {
+    window.api.bookTransNames(record.translatedFrom || record.id).then(setNames)
+    return () => { clearPair(); setNames([]) }
+  }, [record.id])
+  const onHoverSentence = (ev, doc, index) => {
+    if (!pairOnRef.current || ev.buttons || viewRef.current?.isFixedLayout) return
+    const el = blockUnder(doc, ev.target)
+    if (!el) return clearPair()
+    const p = partner.current
+    hoverPair({ el, target: ev.target, x: ev.clientX, y: ev.clientY, other: p?.find(el, index) || null, onPair: r => p?.show(r) })
+  }
+  const mainDoc = index => viewRef.current?.renderer?.getContents?.().find(c => c.index === index)?.doc
   const [hoverKey, setHoverKey] = useState(null)
   const [segTick, setSegTick] = useState(0)
   const hoverMap = useRef(new Map()) // 原文段落元素 → 译文段落的 key
@@ -318,6 +337,8 @@ export default function Reader({ book: record, start, onClose }) {
     doc.addEventListener('dblclick', ev => onDocDblClick(ev, doc))
     doc.addEventListener('mouseover', onHoverBlock)
     doc.addEventListener('mousemove', wake)
+    doc.addEventListener('mousemove', ev => onHoverSentence(ev, doc, index))
+    doc.documentElement.addEventListener('mouseleave', clearPair)
     doc.addEventListener('contextmenu', ev => { if (!doc.getSelection()?.isCollapsed) ev.preventDefault() })
     if (viewRef.current?.isFixedLayout) {
       tintPdfPage(doc)
@@ -934,14 +955,14 @@ export default function Reader({ book: record, start, onClose }) {
           {typeOpen && <TypeSettings isFixed={isFixed} onClose={() => setTypeOpen(false)} />}
         </div>
         {cmp === 'translate' && (
-          <TranslatePane record={record} getSegments={getSegments} locKey={`${loc?.cfi}|${loc?.index}|${segTick}`} hoverText={hoverKey}
+          <TranslatePane record={record} partner={partner} pairOn={pairOn} setPairOn={setPairOn} getSegments={getSegments} locKey={`${loc?.cfi}|${loc?.index}|${segTick}`} hoverText={hoverKey}
             lookup={lookup} autoLookup={autoLookup} setAutoLookup={setAutoLookup} onSaveNote={saveAINote}
             modes={paneModes} setMode={setCmp} rs={rs} theme={theme} chapter={loc?.tocItem?.label}
             whole={canTranslate && { done: !!zhEdition, job: transJob, open: () => zhEdition ? switchTo(zhEdition) : lib.openTranslate(work) }}
             width={cmpWidth} setWidth={setCmpWidth} onClose={() => setCmp(null)} />
         )}
         {cmp === 'source' && counterpart && (
-          <ComparePane key={counterpart.id} record={counterpart} twin={isTwin(counterpart, record)} choices={choices} onChoose={m => setCmpId(m.id)} position={mainPos} mainExact={isPdf || !!pageMapRef.current} rs={rs} appDark={appDark}
+          <ComparePane key={counterpart.id} record={counterpart} partner={partner} mainDoc={mainDoc} pairOn={pairOn} setPairOn={setPairOn} twin={isTwin(counterpart, record)} choices={choices} onChoose={m => setCmpId(m.id)} position={mainPos} mainExact={isPdf || !!pageMapRef.current} rs={rs} appDark={appDark}
             modes={paneModes} setMode={setCmp}
             width={cmpWidth} setWidth={setCmpWidth}
             onLocate={pos => { markJump(); goToPosition(viewRef.current, isPdf, pageMapRef.current, pos, isTwin(counterpart, record)) }}
