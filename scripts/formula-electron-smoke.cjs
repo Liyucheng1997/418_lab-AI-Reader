@@ -26,7 +26,8 @@ const body = `
 <div class="math-block" id="b1"><span class="eqno">(2)</span><math id="m2" alttext="a \\frac {\\mathrm{d} x} {\\mathrm{d} t} &lt;  u (t)" ${M} display="block"><mi id="a">a</mi><mfrac><mrow><mi>d</mi><mi>x</mi></mrow><mrow><mi>d</mi><mi>t</mi></mrow></mfrac><mo>&lt;</mo><mi>u</mi><mo>(</mo><mi>t</mi><mo>)</mo></math></div>
 <p id="p2">该系统为<img class="math-inline" src="x.svg" alt="x^2"/>非线性。</p>
 <p id="p3"><math alttext="x" ${M}><mi>x</mi></math><math alttext="y" ${M}><mi>y</mi></math></p>
-<p id="p4">没有公式</p>`
+<p id="p4">没有公式</p>
+<p id="p5">注释<math id="fn" alttext="^{①}" ${M}><msup><mi></mi><mn>①</mn></msup></math></p>`
 const xml = '<?xml version="1.0" encoding="utf-8"?>\n'
 const parts = {
   'META-INF/container.xml': xml + '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
@@ -80,7 +81,7 @@ app.on('browser-window-created', (_, win) => {
     assert.equal((await both('#p2'))[1], '该系统为$x^2$非线性。')
     assert.deepEqual(await both('#p3'), ['$$x$$ $$y$$', '$x$ $y$'])
     assert.deepEqual(await both('#p4'), [null, '没有公式']) // 没公式：Ctrl+C 走默认
-    assert.equal((await both('body'))[0], `线性时变，因为参数 $$c(t)$$ 随 时间变化。\n\n$$${eq}$$ (2)\n\n该系统为$$x^2$$非线性。\n\n$$x$$ $$y$$\n\n没有公式`)
+    assert.equal((await both('body'))[0], `线性时变，因为参数 $$c(t)$$ 随 时间变化。\n\n$$${eq}$$ (2)\n\n该系统为$$x^2$$非线性。\n\n$$x$$ $$y$$\n\n没有公式\n\n注释$$^{①}$$`)
     // 从段首选到公式前面为止，不带上后面的公式
     assert.deepEqual(await both('#p1', 0, '#p1', 1), [null, '线性时变，因为参数 '])
     // 浮动工具条上的“复制”
@@ -89,7 +90,41 @@ app.on('browser-window-created', (_, win) => {
     await js("window.clip = null; [...document.querySelectorAll('.sel-pop .pop-btn')].find(b => b.innerText.trim() === '复制').click()")
     await wait(50)
     assert.equal(await js('window.clip'), `$$${eq}$$`)
-    console.log('PASS: Ctrl+C, Ctrl+Shift+C, partial / mixed / no formula selection, popup copy')
+    await js("document.querySelector('foliate-view').deselect(); pageDoc().body.click(); 0")
+    await until("!document.querySelector('.sel-pop')")
+
+    // 鼠标停在公式上：提示、点按钮、快捷键、移开收起
+    await js(`window.tip = () => document.querySelector('.formula-tip');
+      window.move = (sel, dx, to = pageDoc()) => { const el = to.querySelector(sel); const g = to.createRange(); g.selectNodeContents(el); const r = g.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: dx == null ? (r.left + r.right) / 2 : r.right + dx, clientY: (r.top + r.bottom) / 2 })) };
+      window.tipClick = i => { window.clip = null; tip().querySelectorAll('button')[i].click(); return window.clip };0`)
+    await js("move('#m2')")
+    assert.equal(await js('!!tip()'), false) // 路过不提示
+    await until('!!tip()')
+    if (process.env.SHOT) { await wait(300); fs.writeFileSync(process.env.SHOT, (await wc.capturePage()).toPNG()) }
+    assert.ok(await js(`(() => { const t = tip().getBoundingClientRect(), h = document.querySelector('.formula-halo').getBoundingClientRect(); return t.left >= 0 && t.right <= innerWidth && (t.bottom <= h.top + 1 || t.top >= h.bottom - 1) && h.width < 400 })()`))
+    assert.equal(await js('tipClick(0)'), `$$${eq}$$`)
+    await until('!tip()')
+    await js("move('#c')")
+    await until('!!tip()')
+    assert.equal(await js('tipClick(1)'), '$c(t)$')
+    await js("move('#c')")
+    await until('!!tip()')
+    assert.equal(await js('ctrlShiftC()'), '$c(t)$') // 没选中，用快捷键
+    await js("move('#p4')")
+    await wait(100)
+    assert.equal(await js('!!tip()'), true) // 留出移到按钮上的时间
+    await until('!tip()')
+    await js("move('#m2', 60)") // 公式右边的空白
+    await wait(400)
+    assert.equal(await js('!!tip()'), false)
+    await js("move('#fn')") // 注释号
+    await wait(400)
+    assert.equal(await js('!!tip()'), false)
+    await js("move('#c')")
+    await until('!!tip()')
+    await js("pageDoc().body.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 1 }))")
+    await until('!tip()')
+    console.log('PASS: Ctrl+C, Ctrl+Shift+C, partial / mixed / no formula selection, popup copy, hover tip')
   }
 
   const wholeBook = async () => {

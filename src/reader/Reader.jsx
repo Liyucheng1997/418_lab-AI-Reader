@@ -22,7 +22,8 @@ import AIPanel from './AIPanel.jsx'
 import TypeSettings from './TypeSettings.jsx'
 import SelectionPopup from './SelectionPopup.jsx'
 import MindMap from '../mindmap/MindMap.jsx'
-import { attachFormulaCopy } from './formula.js'
+import { attachFormulaCopy, frameRect, hideFormulaTip } from './formula.js'
+import FormulaTip from './FormulaTip.jsx'
 import { createEdgeWheel } from './edgeWheel.js'
 import { createClock, timeLeft, durationText } from './clock.js'
 
@@ -314,6 +315,7 @@ export default function Reader({ book: record, start, onClose }) {
     return () => { clearInterval(beat); window.removeEventListener('beforeunload', flushProgress) }
   }, [])
   const onRelocate = e => {
+    hideFormulaTip()
     const d = e.detail
     const l = {
       fraction: d.fraction ?? 0, cfi: d.cfi, range: d.range,
@@ -346,15 +348,6 @@ export default function Reader({ book: record, start, onClose }) {
       tintPdfPage(doc)
       setTimeout(() => drawPdfHighlights(doc, index), 80)
     }
-  }
-
-  const frameRect = (doc, rect) => {
-    const frame = doc.defaultView?.frameElement
-    if (!frame) return rect
-    const fr = frame.getBoundingClientRect()
-    const sx = fr.width / (frame.offsetWidth || fr.width) || 1
-    const sy = fr.height / (frame.offsetHeight || fr.height) || 1
-    return { left: fr.left + rect.left * sx, right: fr.left + rect.right * sx, top: fr.top + rect.top * sy, bottom: fr.top + rect.bottom * sy }
   }
 
   const showPopupFor = ({ kind, ann, range, text, cfi, index }) => {
@@ -1013,6 +1006,7 @@ export default function Reader({ book: record, start, onClose }) {
           }} />
       )}
 
+      {!popup && <FormulaTip />}
       {popup && (
         <SelectionPopup popup={popup} onClose={() => setPopup(null)}
           addHighlight={addHighlight} updateAnn={updateAnn} removeAnn={removeAnn}

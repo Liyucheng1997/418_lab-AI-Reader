@@ -83,7 +83,69 @@ export function latexText(range, mark = '$$') {
 
 export const copiedText = mark => `已复制，公式为 ${mark}…${mark} 格式`
 
-// 书页里的 Ctrl+C / Ctrl+Shift+C；没选到公式时照常复制文字
+// 书页（iframe）里的位置 → 窗口里的位置
+export const frameRect = (doc, rect) => {
+  const frame = doc.defaultView?.frameElement
+  if (!frame) return rect
+  const fr = frame.getBoundingClientRect()
+  const sx = fr.width / (frame.offsetWidth || fr.width) || 1
+  const sy = fr.height / (frame.offsetHeight || fr.height) || 1
+  return { left: fr.left + rect.left * sx, right: fr.left + rect.right * sx, top: fr.top + rect.top * sy, bottom: fr.top + rect.bottom * sy }
+}
+
+// ---------- 鼠标停在公式上：提示可以复制 ----------
+// 当前提示的公式：{ el, rect }，由 FormulaTip 显示；rect 是窗口里的位置
+let hovered = null, showTimer, hideTimer, waiting = null
+const subs = new Set()
+const setHovered = h => { hovered = h; subs.forEach(f => f()) }
+export const subscribeFormula = f => { subs.add(f); return () => subs.delete(f) }
+export const hoveredFormula = () => hovered
+
+export function hideFormulaTip() {
+  clearTimeout(showTimer)
+  clearTimeout(hideTimer)
+  waiting = null
+  if (hovered) setHovered(null)
+}
+// 鼠标从公式移到按钮上要经过一点空隙，所以晚一点再收起
+export const keepFormulaTip = () => clearTimeout(hideTimer)
+export function leaveFormula() {
+  clearTimeout(showTimer)
+  waiting = null
+  clearTimeout(hideTimer)
+  if (hovered) hideTimer = setTimeout(hideFormulaTip, 350)
+}
+
+// 鼠标下面的公式。独占一行的公式，元素和正文一样宽，两侧空白处不算
+function formulaAt(ev) {
+  const el = ev.target.closest?.(FORMULA)
+  if (!el || !texOf(el) || /^\^\s*(\{[^{}]*\}|.)$/.test(texOf(el))) return null // 只有一个上标的是注释号，不是公式
+  let r = el.getBoundingClientRect()
+  if (el.localName !== 'img') {
+    const inner = el.ownerDocument.createRange()
+    inner.selectNodeContents(el)
+    r = inner.getBoundingClientRect()
+  }
+  if (ev.clientX < r.left - 6 || ev.clientX > r.right + 6 || ev.clientY < r.top - 6 || ev.clientY > r.bottom + 6) return null
+  return { el, rect: r }
+}
+
+export async function copyFormula(mark) {
+  if (!hovered) return
+  try {
+    await navigator.clipboard.writeText(mark + texOf(hovered.el) + mark)
+    toast(copiedText(mark), 'success')
+  } catch { toast('复制失败，请再试一次', 'error') }
+}
+const isCopyKey = e => (e.ctrlKey || e.metaKey) && !e.altKey && e.code === 'KeyC'
+// 没选中文字时，快捷键复制鼠标停着的那个公式
+export function onFormulaKey(e) {
+  if (!hovered || !isCopyKey(e)) return
+  e.preventDefault()
+  copyFormula(e.shiftKey ? '$' : '$$')
+}
+
+// 书页里的公式：悬停提示、Ctrl+C / Ctrl+Shift+C；没选到公式时照常复制文字
 export function attachFormulaCopy(doc) {
   const selected = () => {
     const sel = doc.getSelection()
@@ -98,9 +160,10 @@ export function attachFormulaCopy(doc) {
     toast(copiedText('$$'))
   })
   doc.addEventListener('keydown', async e => {
-    if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || e.code !== 'KeyC') return
+    if (!isCopyKey(e)) return
     const sel = selected()
-    if (!sel) return
+    if (!sel) return onFormulaKey(e)
+    if (!e.shiftKey) return // 交给上面的 copy 事件
     e.preventDefault()
     const text = latexText(sel.getRangeAt(0), '$')
     try {
@@ -108,4 +171,21 @@ export function attachFormulaCopy(doc) {
       toast(text ? copiedText('$') : '已复制')
     } catch { toast('复制失败，请再试一次', 'error') }
   })
+  doc.addEventListener('mousemove', ev => {
+    if (ev.buttons || selected()) return hideFormulaTip()
+    const at = formulaAt(ev)
+    if (!at) return leaveFormula()
+    if (at.el === hovered?.el) { clearTimeout(showTimer); waiting = null; return keepFormulaTip() }
+    if (at.el === waiting) return
+    clearTimeout(showTimer)
+    waiting = at.el
+    showTimer = setTimeout(() => {
+      keepFormulaTip()
+      waiting = null
+      setHovered({ el: at.el, rect: frameRect(doc, at.rect) })
+    }, 250) // 鼠标路过不提示
+  })
+  doc.documentElement.addEventListener('mouseleave', leaveFormula)
+  doc.addEventListener('pointerdown', hideFormulaTip)
+  doc.addEventListener('wheel', hideFormulaTip, { passive: true })
 }
