@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, ChevronDown, X, Highlighter, Link2, Unlink2, LocateFixed, Maximize, ArrowLeftRight } from 'lucide-react'
 import { loadFoliate, openBookRecord } from '../lib/foliate.js'
 import { openMenu } from '../lib/ui.jsx'
-import { attachFormulaCopy, hideFormulaTip } from './formula.js'
+import { attachFormulaCopy } from './formula.js'
+import { attachCopyTip, hideCopyTip } from './copyTip.js'
 import { editionLabel } from '../library/model.js'
 import { PaneTabs, usePaneResize } from './paneShared.jsx'
 import { bookCSS, resolveTheme } from './theme.js'
@@ -86,7 +87,7 @@ export default function ComparePane({ record, partner, mainDoc, pairOn, setPairO
       viewRef.current = view
       stageRef.current.append(view)
       view.addEventListener('relocate', e => {
-        hideFormulaTip()
+        hideCopyTip()
         const d = e.detail
         setLoc({
           fraction: d.fraction ?? 0, range: d.range, pageItem: d.pageItem,
@@ -100,6 +101,7 @@ export default function ComparePane({ record, partner, mainDoc, pairOn, setPairO
         doc.addEventListener('wheel', onWheel, { passive: false })
         doc.addEventListener('keydown', onKey)
         attachFormulaCopy(doc)
+        if (!view.isFixedLayout) attachCopyTip(doc)
       })
       await view.open(book)
       mapRef.current = pageMapOf(book)

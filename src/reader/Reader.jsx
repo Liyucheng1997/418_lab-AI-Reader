@@ -22,8 +22,9 @@ import AIPanel from './AIPanel.jsx'
 import TypeSettings from './TypeSettings.jsx'
 import SelectionPopup from './SelectionPopup.jsx'
 import MindMap from '../mindmap/MindMap.jsx'
-import { attachFormulaCopy, frameRect, hideFormulaTip } from './formula.js'
-import FormulaTip from './FormulaTip.jsx'
+import { attachFormulaCopy } from './formula.js'
+import { attachCopyTip, copyTargetAt, frameRect, hideCopyTip } from './copyTip.js'
+import CopyTip from './CopyTip.jsx'
 import { createEdgeWheel } from './edgeWheel.js'
 import { createClock, timeLeft, durationText } from './clock.js'
 
@@ -315,7 +316,7 @@ export default function Reader({ book: record, start, onClose }) {
     return () => { clearInterval(beat); window.removeEventListener('beforeunload', flushProgress) }
   }, [])
   const onRelocate = e => {
-    hideFormulaTip()
+    hideCopyTip()
     const d = e.detail
     const l = {
       fraction: d.fraction ?? 0, cfi: d.cfi, range: d.range,
@@ -335,6 +336,7 @@ export default function Reader({ book: record, start, onClose }) {
     const { doc, index } = e.detail
     doc.addEventListener('keydown', onKey)
     attachFormulaCopy(doc)
+    if (!viewRef.current?.isFixedLayout) attachCopyTip(doc) // PDF、漫画整页都是图，点击留给翻页
     doc.addEventListener('wheel', onWheel, { passive: false })
     doc.addEventListener('pointerup', () => setTimeout(() => checkSelection(doc, index), 20))
     doc.addEventListener('click', ev => onDocClick(ev, doc))
@@ -451,6 +453,11 @@ export default function Reader({ book: record, start, onClose }) {
   const onDocClick = (ev, doc) => {
     if (!doc.getSelection()?.isCollapsed) return
     if (ev.target.closest?.('a[href]')) return
+    if (!viewRef.current?.isFixedLayout && copyTargetAt(ev)) { // 点的是公式或图片：弹复制按钮，不翻页
+      if (Date.now() - annClickAt.current >= 400) setPopup(null)
+      setTypeOpen(false)
+      return
+    }
     setTimeout(() => {
       if (Date.now() - annClickAt.current < 400) return
       setPopup(null)
@@ -508,6 +515,7 @@ export default function Reader({ book: record, start, onClose }) {
     if (e.key === 'F11') { e.preventDefault(); toggleFull(); return }
     if (typing) return
     if (e.key === 'Escape') {
+      if (hideCopyTip()) return
       if (popup) setPopup(null)
       else if (typeOpen) setTypeOpen(false)
       else if (right || left) { setRight(null); setLeft(null) }
@@ -1006,7 +1014,7 @@ export default function Reader({ book: record, start, onClose }) {
           }} />
       )}
 
-      {!popup && <FormulaTip />}
+      {!popup && <CopyTip />}
       {popup && (
         <SelectionPopup popup={popup} onClose={() => setPopup(null)}
           addHighlight={addHighlight} updateAnn={updateAnn} removeAnn={removeAnn}

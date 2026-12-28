@@ -104,9 +104,10 @@
 .note-editor .input { width: 100%; }
 .note-editor .row { display: flex; align-items: center; gap: 8px; }
 
-/* 鼠标停在公式上的复制提示 */
-.formula-halo { position: fixed; z-index: 1500; border-radius: 8px; background: color-mix(in srgb, var(--primary) 12%, transparent); pointer-events: none; }
-.formula-tip { position: fixed; z-index: 1501; display: flex; gap: 2px; padding: 4px; background: var(--panel); border-radius: 12px; box-shadow: var(--shadow-pop); animation: popIn 0.16s ease-out; white-space: nowrap; }
+/* 点了公式、图片后的复制按钮 */
+.copy-halo { position: fixed; z-index: 1500; border-radius: 8px; background: color-mix(in srgb, var(--primary) 12%, transparent); pointer-events: none; }
+.copy-halo.image { background: none; box-shadow: 0 0 0 2px var(--primary); }
+.copy-tip { position: fixed; z-index: 1501; display: flex; gap: 2px; padding: 4px; background: var(--panel); border-radius: 12px; box-shadow: var(--shadow-pop); animation: popIn 0.16s ease-out; white-space: nowrap; }
 
 /* 排版面板 */
 .type-pop { position: absolute; top: 8px; right: 8px; z-index: 30; width: 320px; max-height: calc(100% - 16px); overflow: auto; background: var(--panel); border-radius: var(--r-lg); box-shadow: var(--shadow-pop); padding: 14px 16px 16px; animation: popIn 0.18s ease-out; transform-origin: top right; }
