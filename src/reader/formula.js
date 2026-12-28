@@ -1,5 +1,5 @@
 // 复制公式：PDF 转出来的 EPUB 里，每个公式都带着 LaTeX 源码（MathML 的 alttext、图片公式的 alt），
-// 复制时换成 $$…$$（Ctrl+C）或 $…$（Ctrl+Shift+C），粘贴到 Markdown / Obsidian 里就是公式。
+// 复制时换成 $$…$$（Ctrl+C）或 $…$（Ctrl+Shift+C，以及夹在文字里的公式），粘贴到 Markdown / Obsidian 里就是公式。
 import { toast } from '../lib/ui.jsx'
 
 const FORMULA = 'math, img.math-inline, img.math-display, code.math-src'
@@ -10,6 +10,9 @@ const texOf = el => {
     : el.localName === 'img' ? el.getAttribute('alt') : el.textContent
   return (s || '').replace(/\s+/g, ' ').trim() // 公式里不能有空行，$ 内侧也不能有空格
 }
+
+// 独占一行的公式（行间公式）；其余是夹在文字里的行内公式
+const isBlock = el => el.getAttribute('display') === 'block' || el.classList.contains('math-display') || !!el.closest('.math-block')
 
 // 选区是不是真的选到了这个公式里的内容（只是边界碰到不算）
 function touches(range, el) {
@@ -25,12 +28,13 @@ function touches(range, el) {
 /**
  * 选区的文字，公式换成 mark 包着的 LaTeX；选区里没有公式时返回 null。
  * 只选了公式的一部分，也给整个公式。
+ * 只选了一个公式：按 mark；连着文字（或好几个公式）一起选：行内公式总是 $…$，独占一行的才按 mark。
  */
 export function latexText(range, mark = '$$') {
   const top = range.commonAncestorContainer
   const root = top.nodeType === 1 ? top : top.parentElement
   if (!root) return null
-  const wrap = tex => mark + tex + mark
+  const wrap = (tex, m = mark) => m + tex + m
   const whole = root.closest(FORMULA)
   if (whole) return texOf(whole) ? wrap(texOf(whole)) : null
 
@@ -58,8 +62,8 @@ export function latexText(range, mark = '$$') {
     if (node.localName === 'br') { gap = Math.max(gap, 1); return }
     if (node.matches(FORMULA) && texOf(node)) {
       if (!touches(range, node)) return
-      const s = wrap(texOf(node))
-      formulas.push(s)
+      const s = wrap(texOf(node), isBlock(node) ? mark : '$')
+      formulas.push(node)
       put((!gap && out.endsWith('$') ? ' ' : '') + s)
       return
     }
@@ -78,10 +82,10 @@ export function latexText(range, mark = '$$') {
   walk(root, false, false)
   if (!formulas.length) return null
   // 只选了一个公式：顺带扫到的编号不要
-  return formulas.length === 1 && !extra ? formulas[0] : out.trim()
+  return formulas.length === 1 && !extra ? wrap(texOf(formulas[0])) : out.trim()
 }
 
-export const copiedText = mark => `已复制，公式为 ${mark}…${mark} 格式`
+export const COPIED_TEX = '已复制，公式为 LaTeX 格式'
 
 // 书页（iframe）里的位置 → 窗口里的位置
 export const frameRect = (doc, rect) => {
@@ -134,7 +138,7 @@ export async function copyFormula(mark) {
   if (!hovered) return
   try {
     await navigator.clipboard.writeText(mark + texOf(hovered.el) + mark)
-    toast(copiedText(mark), 'success')
+    toast(`已复制，公式为 ${mark}…${mark} 格式`, 'success')
   } catch { toast('复制失败，请再试一次', 'error') }
 }
 const isCopyKey = e => (e.ctrlKey || e.metaKey) && !e.altKey && e.code === 'KeyC'
@@ -157,7 +161,7 @@ export function attachFormulaCopy(doc) {
     if (!text) return
     e.preventDefault()
     e.clipboardData.setData('text/plain', text)
-    toast(copiedText('$$'))
+    toast(COPIED_TEX)
   })
   doc.addEventListener('keydown', async e => {
     if (!isCopyKey(e)) return
@@ -168,7 +172,7 @@ export function attachFormulaCopy(doc) {
     const text = latexText(sel.getRangeAt(0), '$')
     try {
       await navigator.clipboard.writeText(text || sel.toString())
-      toast(text ? copiedText('$') : '已复制')
+      toast(text ? COPIED_TEX : '已复制')
     } catch { toast('复制失败，请再试一次', 'error') }
   })
   doc.addEventListener('mousemove', ev => {

@@ -77,11 +77,12 @@ app.on('browser-window-created', (_, win) => {
     assert.deepEqual(await both('#m2'), [`$$${eq}$$`, `$${eq}$`])
     assert.deepEqual(await both('#a'), [`$$${eq}$$`, `$${eq}$`]) // 只选到一部分
     assert.deepEqual(await both('#b1'), [`$$${eq}$$`, `$${eq}$`]) // 编号不要
-    assert.deepEqual(await both('#p1'), ['线性时变，因为参数 $$c(t)$$ 随 时间变化。', '线性时变，因为参数 $c(t)$ 随 时间变化。'])
-    assert.equal((await both('#p2'))[1], '该系统为$x^2$非线性。')
-    assert.deepEqual(await both('#p3'), ['$$x$$ $$y$$', '$x$ $y$'])
+    assert.deepEqual(await both('#p1'), ['线性时变，因为参数 $c(t)$ 随 时间变化。', '线性时变，因为参数 $c(t)$ 随 时间变化。'])
+    assert.deepEqual(await both('#c'), ['$$c(t)$$', '$c(t)$']) // 单独选一个行内公式
+    assert.deepEqual(await both('#p2'), ['该系统为$x^2$非线性。', '该系统为$x^2$非线性。'])
+    assert.deepEqual(await both('#p3'), ['$x$ $y$', '$x$ $y$'])
     assert.deepEqual(await both('#p4'), [null, '没有公式']) // 没公式：Ctrl+C 走默认
-    assert.equal((await both('body'))[0], `线性时变，因为参数 $$c(t)$$ 随 时间变化。\n\n$$${eq}$$ (2)\n\n该系统为$$x^2$$非线性。\n\n$$x$$ $$y$$\n\n没有公式\n\n注释$$^{①}$$`)
+    assert.equal((await both('body'))[0], `线性时变，因为参数 $c(t)$ 随 时间变化。\n\n$$${eq}$$ (2)\n\n该系统为$x^2$非线性。\n\n$x$ $y$\n\n没有公式\n\n注释$^{①}$`)
     // 从段首选到公式前面为止，不带上后面的公式
     assert.deepEqual(await both('#p1', 0, '#p1', 1), [null, '线性时变，因为参数 '])
     // 浮动工具条上的“复制”
@@ -133,9 +134,9 @@ app.on('browser-window-created', (_, win) => {
     for (let i = shard; i < n; i += shards) {
       await js(`view().goTo(${i}).then(() => 0)`)
       const r = await js(`(() => { pick('body'); const t = performance.now(); const text = ctrlC(); const ms = performance.now() - t;
-        const want = [...pageDoc().querySelectorAll('math, code.math-src')].map(m => '$$' + (m.getAttribute('alttext') ?? m.textContent).replace(/\\s+/g, ' ').trim() + '$$');
+        const want = [...pageDoc().querySelectorAll('math, code.math-src')].map(m => { const k = m.closest('.math-block') ? '$$' : '$'; return k + (m.getAttribute('alttext') ?? m.textContent).replace(/\\s+/g, ' ').trim() + k });
         let at = 0, miss = 0; for (const w of want) { const k = (text || '').indexOf(w, at); if (k < 0) miss++; else at = k + w.length }
-        return { want: want.length, miss, ms, sample: (text?.includes('请判断下面几例') ? text.slice(text.indexOf('请判断下面几例') - 30, text.indexOf('请判断下面几例') + 520) : '') } })()`)
+        return { want: want.length, miss, ms, sample: (text?.includes('请判断下面几例') ? text.slice(text.indexOf('请判断下面几例') - 260, text.indexOf('请判断下面几例') + 520) : '') } })()`)
       total += r.want
       bad += r.miss
       if (r.miss || r.ms > 300) console.log('section', i, r)

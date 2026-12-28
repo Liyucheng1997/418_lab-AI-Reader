@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Underline, NotebookPen, Copy, Sparkles, Languages, Search, Trash2, Check, Volume2 } from 'lucide-react'
 import { HIGHLIGHT_COLORS } from './theme.js'
-import { latexText, copiedText } from './formula.js'
+import { latexText, COPIED_TEX } from './formula.js'
 
 // 选中文字 / 点击高亮后弹出的浮动工具条
 export default function SelectionPopup({ popup, onClose, addHighlight, updateAnn, removeAnn, askAI, onReadFrom, onSearch, onCopied }) {
@@ -24,10 +24,10 @@ export default function SelectionPopup({ popup, onClose, addHighlight, updateAnn
     setPos({ left, top, below })
   }, [popup, editing])
 
-  const copy = async () => { // 和 Ctrl+C 一样，公式复制成 $$…$$
+  const copy = async () => { // 和 Ctrl+C 一样，公式复制成 LaTeX
     const tex = popup.range && latexText(popup.range, '$$')
     await navigator.clipboard.writeText(tex || popup.text || '')
-    onCopied(tex ? copiedText('$$') : '已复制')
+    onCopied(tex ? COPIED_TEX : '已复制')
   }
   const saveNote = () => {
     if (ann) updateAnn(ann.id, { note })
