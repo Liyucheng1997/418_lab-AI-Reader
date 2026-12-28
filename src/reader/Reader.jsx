@@ -22,6 +22,7 @@ import AIPanel from './AIPanel.jsx'
 import TypeSettings from './TypeSettings.jsx'
 import SelectionPopup from './SelectionPopup.jsx'
 import MindMap from '../mindmap/MindMap.jsx'
+import { attachFormulaCopy } from './formula.js'
 import { createEdgeWheel } from './edgeWheel.js'
 import { createClock, timeLeft, durationText } from './clock.js'
 
@@ -331,6 +332,7 @@ export default function Reader({ book: record, start, onClose }) {
   const onLoad = e => {
     const { doc, index } = e.detail
     doc.addEventListener('keydown', onKey)
+    attachFormulaCopy(doc)
     doc.addEventListener('wheel', onWheel, { passive: false })
     doc.addEventListener('pointerup', () => setTimeout(() => checkSelection(doc, index), 20))
     doc.addEventListener('click', ev => onDocClick(ev, doc))
@@ -1017,7 +1019,7 @@ export default function Reader({ book: record, start, onClose }) {
           askAI={askAI}
           onReadFrom={range => readFrom(range.startContainer, range.startOffset)}
           onSearch={text => { setRight('search'); setPopup(null); setTimeout(() => window.dispatchEvent(new CustomEvent('air-search', { detail: text })), 50) }}
-          onCopied={() => { toast('已复制'); setPopup(null) }} />
+          onCopied={msg => { toast(msg); setPopup(null) }} />
       )}
     </div>
   )
