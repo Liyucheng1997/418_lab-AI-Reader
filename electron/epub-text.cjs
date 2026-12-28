@@ -307,12 +307,18 @@ function rebuild(seg, text) {
 
 const stripMarks = t => tidy(t.replace(TAG, '').replace(/&lt;/g, '<')).trim()
 
+// 参考文献条目：有年份，再加上作者缩写、卷期页码、出版社之类。按出版惯例保留原文，不算漏译
+const CITE_WORD = /\b(vol|vols|no|pp|eds?|edn|edition|trans|proc|proceedings|conf|conference|journal|transactions|symposium|press|publish\w*|wiley|springer|elsevier|mcgraw|prentice|isbn|doi|report|thesis|circular|regulations)\b/i
+const CITE_AUTHOR = /(^|[\s\].])(\p{Lu}\.[ -]?){1,3}\p{Lu}\p{L}+|^\W*\d*\W*\p{Lu}[\p{L}'’-]+,? \p{Lu}\b/u // J. F. Lindsay；Dorf R C
+const isCitation = t => t.length < 700 && /\b(1[89]|20)\d\d\b/.test(t) && (CITE_WORD.test(t) || CITE_AUTHOR.test(t))
+const ACRONYM = /\b[A-Z][A-Z\d./-]*s?\b/g // 缩写在译文里本来就照写，判断漏译时不算
+
 // 译文有没有明显的问题 → 原因；没有返回 ''
 function defect(seg, text) {
   const plain = stripMarks(text || '')
   if (!plain) return 'empty'
   const n = seg.plain.length
-  if (n > 40 && letterCount(seg.plain) > 30 && hanCount(plain) / (letterCount(plain) || 1) < 0.15) return 'untranslated'
+  if (n > 40 && letterCount(seg.plain) > 30 && hanCount(plain) / (letterCount(plain.replace(ACRONYM, '')) || 1) < 0.15) return 'untranslated'
   if (n > 200 && plain.length < n * (isKanaHangul(seg.plain) || hanCount(seg.plain) > n / 3 ? 0.35 : 0.13)) return 'short'
   const { missing } = rebuild(seg, text)
   if (missing.some(p => p.kind === 'atom' && !p.br || p.name === 'a')) return 'marks'
@@ -402,18 +408,19 @@ html body em, html body i, html body cite, html body dfn { font-family: "AirKai"
 
 /**
  * 用译文装出一本新的 EPUB。
- * translate(seg) → 译文（带占位符）；没有就保留原文
+ * translate(seg) → 译文（带占位符）；没有就保留原文，计入 kept；等于 seg.text 表示本来就该保留原文（参考文献等），计入 original
  * layout：'zh' 纯中文 | 'bi' 每段中文下面附原文
  */
 function buildBook({ book, files }, translate, { title, author, layout = 'zh', lang = 'zh-CN' }) {
   const zip = new Map(book.zip)
   const cssPath = path.posix.join(path.posix.dirname(book.opfPath), CSS_NAME)
-  let kept = 0
+  let kept = 0, original = 0
   for (const f of files) {
     let out = '', at = 0
     for (const s of f.segs) {
       const t = s.skip ? null : translate(s)
       if (!t) { if (!s.skip) kept++; continue }
+      if (t === s.text) { original++; continue }
       const { html } = rebuild(s, t)
       out += f.src.slice(at, s.start) + html
       if (layout === 'bi' && f.kind === 'text') {
@@ -451,10 +458,10 @@ function buildBook({ book, files }, translate, { title, author, layout = 'zh', l
     .replace(/^\uFEFF/, '').replace(/^(<\?xml[^>]*encoding\s*=\s*)["'][\w-]+["']/i, '$1"utf-8"')
   zip.set(book.opfPath, pack(opf))
   zip.set(cssPath, pack(CSS))
-  return { epub: writeZip(zip), kept }
+  return { epub: writeZip(zip), kept, original }
 }
 
 module.exports = {
-  extract, rebuild, defect, stripMarks, extractBook, buildBook, openEpub,
+  extract, rebuild, defect, isCitation, stripMarks, extractBook, buildBook, openEpub,
   decode, escapeText, tidy, hasLetters, isChinese, isKanaHangul, hanCount, letterCount,
 }

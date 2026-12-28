@@ -216,7 +216,7 @@ class BookTranslator {
     cache.model = job.model || ''
     let dirty = 0
     const save = force => { if (force || Date.now() - dirty > 3000) { dirty = Date.now(); this.store.setBookTranslation(job.srcId, cache) } }
-    const doneChars = () => sum(todo.filter(s => cache.map[s.key]))
+    const doneChars = () => { job.rest = todo.filter(s => !cache.map[s.key]).length; return sum(todo.filter(s => cache.map[s.key])) }
     job.total = sum(todo)
     job.done = doneChars()
 
@@ -237,12 +237,12 @@ class BookTranslator {
     this.changed(true)
     const brief = cache.brief || {}
     const title = brief.title || job.title
-    const { epub, kept } = T.buildBook(doc, s => cache.map[s.key], { title, author: brief.author, layout: job.layout })
+    const { epub, kept, original } = T.buildBook(doc, s => cache.map[s.key], { title, author: brief.author, layout: job.layout })
     if (signal.aborted) throw new Stopped()
     // 阅读器“翻译对照”用的也是这份译文：看原书时直接显示，不再译一遍
     this.store.shareTranslations(job.srcId, todo.filter(s => cache.map[s.key]).map(s => [s.flat, T.stripMarks(cache.map[s.key])]))
     const out = await this.deliver(job, epub, { title, author: brief.author || '' })
-    Object.assign(job, { status: 'done', outId: out.id, delivered: Date.now(), left: kept, done: doneChars(), message: '', titleZh: title })
+    Object.assign(job, { status: 'done', outId: out.id, delivered: Date.now(), left: kept, original, done: doneChars(), message: '', titleZh: title })
     this.clock()
     this.done(job)
   }
@@ -359,6 +359,8 @@ class BookTranslator {
           if (useless >= 12) throw new Error('AI 连续多次没有按要求返回译文，请换一个模型再试')
           g.forEach((s, i) => {
             const bad = T.defect(s, out[i])
+            // 原样返回的：参考文献本来就该保留原文；别的单独问过一遍还是这样（图注出处、一串专名），也按保留原文算，不然永远译不完
+            if (bad === 'untranslated' && (T.isCitation(s.plain) || round === 2)) { map[s.key] = T.hanCount(out[i]) ? out[i] : s.text; return }
             // 有小毛病的先存着，下一遍译得好再替换
             if (!bad || (bad !== 'empty' && bad !== 'untranslated' && !map[s.key])) map[s.key] = out[i]
             if (bad) again.push(s)

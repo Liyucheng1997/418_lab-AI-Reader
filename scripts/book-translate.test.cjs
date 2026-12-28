@@ -161,6 +161,46 @@ test('a paragraph the model never translates keeps its original text and is repo
   assert.match(read(s.log.out, 'OEBPS/c2.xhtml'), /2-3 Winston/)
 })
 
+test('references the model leaves in the original language count as finished, without asking again', async () => {
+  const refs = ['T. A. Lipo and A. B. Plunkett, "A new approach to induction motor transfer functions," Conf. Record, IEEE-IAS Annual Meeting, pp. 1410-1418, Oct. 1973.',
+    'S. A. Nasar and Unnewher, <i>Electromechanics and Electric Machines</i>, John Wiley and Sons, New York, 1979.', '26 Dorf R C and Bishop R H, Modern Control Systems, Thirteenth edition, Pearson, 2017']
+  const credit = 'Global Hawk over the Pacific Ocean, Bobbi Zapka, Wikimedia Commons, Public Domain'
+  const chapters = [`<h1>The Beginning</h1><p>${LONG.repeat(5)}</p>${refs.map(r => `<p>${r}</p>`).join('')}`]
+  const echo = (p, _n, ok) => { // 认得出是参考文献、出处的，原样返回
+    const src = new Map([...p.messages[0].content.matchAll(/\[\[(\d+)\]\] ([^\n]*)/g)].map(m => [m[1], m[2]]))
+    return ok(p).replace(/\[\[(\d+)\]\][^\n]*/g, (m, n) => /19\d\d|2017|Zapka/.test(src.get(n)) ? `[[${n}]] ${src.get(n)}` : m)
+  }
+  const s = setup({ chapters, chat: echo })
+  let end = s.finished()
+  s.make().start({ ...s.req, layout: 'bi' })
+  let job = await end
+  assert.equal(job.left, 0)
+  assert.equal(job.original, 3)
+  assert.equal(job.done, job.total)
+  assert.equal(s.log.calls.length, 3) // 译名表、目录、正文各一次
+  const c = read(s.log.out, 'OEBPS/c0.xhtml')
+  for (const r of refs) assert.equal(c.split(`<p>${r}</p>`).length, 2)
+  // 不是参考文献的，单独再问过还是原样，也不再算没译完
+  const s2 = setup({ chapters: [chapters[0] + `<p>${credit}</p>`], chat: echo })
+  end = s2.finished()
+  s2.make().start(s2.req)
+  job = await end
+  assert.equal(job.left, 0)
+  assert.equal(job.original, 4)
+  assert.equal(s2.log.calls.length, 5)
+})
+
+test('ordinary sentences with a year are not taken for references', () => {
+  for (const t of ['Such a machine was first built in 1984 by a small team.', 'It was, e.g. in 1972, a great success for all of them.', 'In 1984 a storm hit the coast.']) assert.equal(T.isCitation(t), false, t)
+  for (const t of ['J. F. Lindsay and M. H. Rashid, Electromechanics, 1986.', '26 Dorf R C and Bishop R H, Modern Control Systems, 2017', 'Smith, A Book, vol. 3, 1999']) assert.equal(T.isCitation(t), true, t)
+})
+
+test('acronyms kept in a translation do not make it look untranslated', () => {
+  const [s] = seg('<p>What do RF, dB, dBsm, IFF, RCS, UCAV, RPG, RAM, RAP, SEAD, FOV, BIT, HERO, and LPI stand for?</p>')
+  assert.equal(T.defect(s, 'RF、dB、dBsm、IFF、RCS、UCAV、RPG、RAM、RAP、SEAD、FOV、BIT、HERO 和 LPI 分别代表什么？'), '')
+  assert.equal(T.defect(s, s.text), 'untranslated')
+})
+
 test('quota exhaustion pauses, keeps the finished part, then continues on its own', async () => {
   let empty = false
   const s = setup({ chat: (p, n, ok) => { if (n === 6) empty = true; if (empty) throw new Error("You've hit your session limit · resets 3pm"); return ok(p) } })
