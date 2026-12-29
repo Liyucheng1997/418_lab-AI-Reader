@@ -9,7 +9,7 @@ const uid = () => Math.random().toString(36).slice(2, 10)
 const MAX_ROUNDS = 6
 
 export function systemPrompt(lib) {
-  return `你是「AI Reader」书库里的图书管理助手，帮用户了解、比较、查找和整理他书库里的书。
+  return `你是阅读软件「亚历山大」书库里的图书管理助手，帮用户了解、比较、查找和整理他书库里的书。
 书库现在有 ${lib.works.length} 本书（同一本书的多种格式算一本）、${lib.folders.length} 个文件夹。
 
 ## 编号

@@ -188,7 +188,7 @@ export class Narrator {
     if (!line) return
     try {
       const { title, chapter, author } = this.getMeta() || {}
-      ms.metadata = new MediaMetadata({ title: title || 'AI Reader', artist: chapter || author || '', album: line })
+      ms.metadata = new MediaMetadata({ title: title || '亚历山大', artist: chapter || author || '', album: line })
     } catch {}
   }
 

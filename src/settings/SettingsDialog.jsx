@@ -712,7 +712,7 @@ function Convert() {
       </div>
       <div className="set-hint">
         校对走本机 Claude Code 登录的订阅额度，不用 API Key。300 页的书约 8 分钟；额度用完时 OCR 照常跑完，校对每 15 分钟自动重试，也可以“直接生成”。
-        关掉 AI Reader 转换会停下，下次打开自动接着转。
+        关掉亚历山大，转换会停下，下次打开自动接着转。
       </div>
     </>
   )
@@ -759,7 +759,7 @@ function About() {
   return (
     <>
       <div className="eyebrow">ABOUT</div>
-      <h2>AI Reader</h2>
+      <h2>亚历山大</h2>
       <div className="set-card">
         <div className="set-row"><span className="k">版本</span><div className="v">{version}</div></div>
         <div className="set-row">

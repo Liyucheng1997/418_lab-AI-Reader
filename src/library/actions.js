@@ -221,7 +221,7 @@ export const addToFolder = guard(async (lib, ids, folder) => {
   if (folder.linked && imported) {
     const ok = await confirmDialog({
       title: `把 ${imported} 本导入的书放进 OneDrive？`,
-      message: `文件会从 AI Reader 的数据目录移到“${folder.name}”，此后由 OneDrive 保存和同步。`,
+      message: `文件会从亚历山大的数据目录移到“${folder.name}”，此后由 OneDrive 保存和同步。`,
       okText: '移过去',
     })
     if (!ok) return

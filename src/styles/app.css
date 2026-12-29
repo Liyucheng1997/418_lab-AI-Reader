@@ -1,4 +1,4 @@
-/* AI Reader 界面样式（基于 tokens.css 的苹果式简约设计语言） */
+/* 亚历山大界面样式（基于 tokens.css 的苹果式简约设计语言） */
 :root { --sidebar-bg: #fbfbfd; --titlebar-h: 52px; --wco: 146px; }
 :root[data-theme='dark'] { --sidebar-bg: #111113; }
 :root[data-theme='dark'] .modal-msg, :root[data-theme='dark'] .confirm-msg { color: var(--text-2); }

@@ -28,7 +28,9 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'book', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ])
 
-if (process.env.AIR_USER_DATA) app.setPath('userData', process.env.AIR_USER_DATA) // 测试用独立数据目录
+// 软件原名 AI Reader，数据一直存在 %APPDATA%/AI Reader；改名后仍用这个目录，否则老用户会看到一个空书库
+// AIR_USER_DATA：测试用独立数据目录
+app.setPath('userData', process.env.AIR_USER_DATA || path.join(app.getPath('appData'), 'AI Reader'))
 // 数据位置：书库索引、封面、语音缓存默认在 %APPDATA%（C 盘），可以在设置里换到别的盘；新位置记在默认目录的 location.json
 const DEFAULT_DATA = app.getPath('userData')
 const LOCATION_FILE = path.join(DEFAULT_DATA, 'location.json')
@@ -52,10 +54,10 @@ const isInside = (p, dir) => {
 }
 function dataTarget(picked) {
   if (app.isPackaged && isInside(picked, INSTALL_DIR)) {
-    throw new Error(`不能放在程序的安装目录（${INSTALL_DIR}）里：更新或卸载时整个安装目录会被删除。请另选一个文件夹，比如 D:\\AI Reader 数据`)
+    throw new Error(`不能放在程序的安装目录（${INSTALL_DIR}）里：更新或卸载时整个安装目录会被删除。请另选一个文件夹，比如 D:\\亚历山大数据`)
   }
-  // 选的是非空文件夹时，在里面建一个“AI Reader 数据”
-  if (fs.existsSync(picked) && fs.readdirSync(picked).length && !fs.existsSync(path.join(picked, 'library', 'library.json'))) return path.join(picked, 'AI Reader 数据')
+  // 选的是非空文件夹时，在里面建一个“亚历山大数据”
+  if (fs.existsSync(picked) && fs.readdirSync(picked).length && !fs.existsSync(path.join(picked, 'library', 'library.json'))) return path.join(picked, '亚历山大数据')
   return picked
 }
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -181,7 +183,7 @@ function createWindow() {
   const dark = isDark()
   win = new BrowserWindow({
     width: 1320, height: 860, minWidth: 960, minHeight: 620,
-    title: 'AI Reader',
+    title: '亚历山大',
     backgroundColor: dark ? '#0b0b0c' : lightBg(),
     titleBarStyle: 'hidden',
     titleBarOverlay: overlayColors(dark),
@@ -946,7 +948,7 @@ app.on('second-instance', (_e, argv) => {
 // 记录的数据位置不见了：别悄悄换成一个空书库，告诉用户并让他选
 function resolveMissingDataDir() {
   const choice = dialog.showMessageBoxSync({
-    type: 'warning', title: 'AI Reader', noLink: true, defaultId: 0, cancelId: 2,
+    type: 'warning', title: '亚历山大', noLink: true, defaultId: 0, cancelId: 2,
     message: '找不到数据文件夹',
     detail: `之前设置的数据位置不存在了：\n${missingDataDir}\n\n可能是那块磁盘没有接上，或者文件夹被删除了（放在程序安装目录里时，更新或卸载会把它一起删掉）。\n\n如果只是磁盘没接上，请先退出，接上后再打开。`,
     buttons: ['选择数据位置…', '使用默认位置（C 盘）', '退出'],
@@ -973,7 +975,7 @@ app.whenReady().then(() => {
   COVER_DIR = path.join(LIB_DIR, 'covers')
   for (const d of [BOOK_DIR, COVER_DIR]) fs.mkdirSync(d, { recursive: true })
   try { store = new Store(LIB_DIR) } catch (e) {
-    dialog.showErrorBox('打不开书库', `${e.message}\n\n为了不损坏数据，AI Reader 先退出。请稍后再打开。`)
+    dialog.showErrorBox('打不开书库', `${e.message}\n\n为了不损坏数据，亚历山大先退出。请稍后再打开。`)
     return app.exit(1)
   }
   ocr = new OcrStore({ dir: path.join(LIB_DIR, 'ocr') })

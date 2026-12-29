@@ -1,6 +1,6 @@
 {
   "name": "ai-reader",
-  "productName": "AI Reader",
+  "productName": "亚历山大",
   "version": "1.19.1",
   "description": "简约阅读器：EPUB / PDF / TXT / MOBI / AZW3，多级文件夹书库，AI 辅助阅读",
   "main": "electron/main.cjs",
@@ -19,7 +19,7 @@
   },
   "build": {
     "appId": "com.liyucheng.aireader",
-    "productName": "AI Reader",
+    "productName": "亚历山大",
     "copyright": "© 2026 liyucheng",
     "publish": [
       {
@@ -85,8 +85,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "AI Reader",
-      "artifactName": "AI-Reader-Setup-${version}.${ext}",
+      "shortcutName": "亚历山大",
+      "artifactName": "Alexandria-Reader-Setup-${version}.${ext}",
       "installerLanguages": [
         "zh_CN"
       ],
